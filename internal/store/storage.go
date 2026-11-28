@@ -1,6 +1,7 @@
 package store
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -377,11 +378,13 @@ func SaveLocation(path string, l Location) error {
 }
 
 // SaveSetting writes one top-level key of the settings file (etc/battery.json) atomically - a
-// temporary file, fsync, rename - keeping the file's other keys as they are.
+// temporary file, fsync, rename - keeping the file's other keys as they are. A file that would
+// come out as it is is not written.
 func SaveSetting(path, key string, v any) error {
 	doc := map[string]json.RawMessage{}
-	if b, err := os.ReadFile(path); err == nil {
-		_ = json.Unmarshal(b, &doc)
+	old, rerr := os.ReadFile(path)
+	if rerr == nil {
+		_ = json.Unmarshal(old, &doc)
 	}
 	lb, err := json.Marshal(v)
 	if err != nil {
@@ -392,6 +395,10 @@ func SaveSetting(path, key string, v any) error {
 	if err != nil {
 		return err
 	}
+	out = append(out, '\n')
+	if rerr == nil && bytes.Equal(old, out) {
+		return nil
+	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
 		return err
 	}
@@ -400,7 +407,7 @@ func SaveSetting(path, key string, v any) error {
 	if err != nil {
 		return err
 	}
-	if _, err := f.Write(append(out, '\n')); err != nil {
+	if _, err := f.Write(out); err != nil {
 		f.Close()
 		os.Remove(tmp)
 		return err
@@ -556,7 +563,7 @@ func (s *Store) Move(ctx context.Context, target Location, keepOld bool, hooks *
 		s.mu.Lock()
 		s.paused = false
 		s.mu.Unlock()
-		s.Flush()
+		s.Persist()
 	}()
 
 	newPath, rerr := target.Resolve(s.cfg.AddonDir, s.cfg.Mounts())
@@ -580,7 +587,7 @@ func (s *Store) Move(ctx context.Context, target Location, keepOld bool, hooks *
 	// 1. the batch into the old file, so the copy holds everything
 	s.mu.Lock()
 	s.paused = false
-	ferr := s.flushLocked()
+	ferr := s.mergeLocked()
 	s.paused = true
 	db := s.db
 	s.mu.Unlock()
@@ -651,7 +658,7 @@ func (s *Store) Move(ctx context.Context, target Location, keepOld bool, hooks *
 
 	// 6. the old file
 	if !keepOld {
-		for _, suffix := range []string{"", "-wal", "-shm"} {
+		for _, suffix := range []string{"", "-wal", "-shm", DeltaSuffix} {
 			os.Remove(oldPath + suffix)
 		}
 		s.logf("store: removed the old database at %s", oldPath)

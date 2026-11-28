@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hobbyquaker/ccu-addon-battery/internal/store"
 	"github.com/hobbyquaker/ccu-addon-kit/go/addonkit"
 	"github.com/hobbyquaker/ccu-addon-kit/go/ccusource"
 	"github.com/hobbyquaker/ccu-addon-kit/go/litesource/fakelite"
@@ -137,5 +138,41 @@ func TestCCUNamesKeepUmlauts(t *testing.T) {
 	}
 	if got := n.Name("BidCos-RF", "JEQ01:1"); got != "ä ö ü ß Ä Ö Ü" {
 		t.Errorf("channel name %q", got)
+	}
+}
+
+// The backup hook's call reaches the daemon beside the app, outside its base path, and writes
+// the RAM rows into the change log.
+func TestInternalPersist(t *testing.T) {
+	dir := t.TempDir()
+	st, err := store.Open(store.Config{AddonDir: dir, Log: func(string, ...any) {}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	app := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(299) })
+	srv := httptest.NewServer(internalRoutes(st, app))
+	defer srv.Close()
+	st.AddEvent(store.Event{Interface: "HmIP-RF", Address: "A", TS: 1, Key: "BOOTED", Value: "true"})
+	port := srv.Listener.Addr().(*net.TCPAddr).Port
+	if err := persistVia(port)(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if h := st.Health(); h.Pending != 0 || h.Delta != 1 {
+		t.Fatalf("after the call: %+v", h)
+	}
+	if resp, err := http.Get(srv.URL + "/internal/persist"); err != nil || resp.StatusCode != 299 {
+		t.Fatalf("a GET is the app's: %v %v", err, resp)
+	}
+	if resp, err := http.Get(srv.URL + "/addons/battery/"); err != nil || resp.StatusCode != 299 {
+		t.Fatalf("the app: %v %v", err, resp)
+	}
+	st.Close()
+	if err := persistVia(port)(context.Background()); err == nil {
+		t.Fatal("a closed store answered ok")
+	}
+	srv.Close()
+	if err := persistVia(port)(context.Background()); err == nil {
+		t.Fatal("no daemon, no error")
 	}
 }

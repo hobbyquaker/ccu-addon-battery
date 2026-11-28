@@ -256,7 +256,7 @@ func (o Options) admin(w http.ResponseWriter, r *http.Request, what string) bool
 	return true
 }
 
-// storageInterval sets the write interval: {"minutes": 1 | 5 | 10 | 30 | 60}.
+// storageInterval sets the write interval: {"minutes": n}, n one of store.IntervalChoices.
 func (o Options) storageInterval(w http.ResponseWriter, r *http.Request) {
 	if !o.admin(w, r, "changing the write interval") {
 		return

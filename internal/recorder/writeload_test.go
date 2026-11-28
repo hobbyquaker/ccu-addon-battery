@@ -8,9 +8,12 @@ import (
 	"math/rand"
 	"os"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/hobbyquaker/ccu-addon-battery/internal/batteries"
+	"github.com/hobbyquaker/ccu-addon-battery/internal/detect"
 	"github.com/hobbyquaker/ccu-addon-battery/internal/store"
 	"github.com/hobbyquaker/ccu-addon-kit/go/litesource"
 )
@@ -87,13 +90,21 @@ func (d *loadDev) report(r *Recorder, at time.Time, rnd *rand.Rand) {
 	ev(d.addr+":0", "UNREACH", false)
 }
 
-// runLoad plays hours of reports into a store at dir, flushing at the addon's interval, and
-// answers the number of flushes that wrote a transaction.
-func runLoad(t testing.TB, dir string, hours int, flush time.Duration) (commits int64, h store.Health) {
+// loadResult is what runLoad measured: the write transactions and the bytes and calls this
+// process handed to the kernel in the measured hours (after the warm-up), and the store's state.
+type loadResult struct {
+	commits, bytes, calls int64
+	health                store.Health
+}
+
+// runLoad plays warmup+hours of reports into a store at dir, flushing at the addon's interval, and
+// measures the hours after the warm-up. The recorder starts as the daemon does on a grown database:
+// it knows each device's last recorded row (loadStore), so the first reports write nothing new.
+func runLoad(t testing.TB, dir string, warmup, hours int, flush time.Duration) loadResult {
 	t0 := time.Date(2026, 11, 20, 0, 0, 0, 0, time.UTC)
 	clock := t0
 	now := func() time.Time { return clock }
-	st, err := store.Open(store.Config{AddonDir: dir, Log: func(string, ...any) {}})
+	st, err := store.Open(store.Config{AddonDir: dir, Log: func(string, ...any) {}, Now: now})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -103,9 +114,31 @@ func runLoad(t testing.TB, dir string, hours int, flush time.Duration) (commits 
 	if err := st.Flush(); err != nil {
 		t.Fatal(err)
 	}
-	start := st.Health().Flushes
-	end := t0.Add(time.Duration(hours) * time.Hour)
+	for k, d := range r.devs {
+		if s, err := st.LastSample(context.Background(), d.Interface, d.Address); err == nil && s != nil {
+			r.last[k] = *s
+		}
+	}
+	var res loadResult
+	var w0, c0, f0 int64
+	measure := t0.Add(time.Duration(warmup) * time.Hour)
+	end := measure.Add(time.Duration(hours) * time.Hour)
+	if warmup == 0 {
+		w0, c0 = procIO(t)
+		f0 = st.Health().Flushes
+	}
 	for w := t0; w.Before(end); w = w.Add(flush) {
+		if warmup > 0 && w.Equal(measure) {
+			// what the warm-up left in the journal goes into the file first, so the measured hours
+			// pay only for their own pages
+			if db, err := st.DB(); err == nil {
+				if _, err := db.Exec("PRAGMA wal_checkpoint(TRUNCATE)"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			w0, c0 = procIO(t)
+			f0 = st.Health().Flushes
+		}
 		we := w.Add(flush)
 		for _, d := range devs {
 			for d.next.Before(we) {
@@ -115,15 +148,17 @@ func runLoad(t testing.TB, dir string, hours int, flush time.Duration) (commits 
 			}
 		}
 		clock = we
-		if err := st.Flush(); err != nil {
+		if err := st.Persist(); err != nil {
 			t.Fatal(err)
 		}
 	}
-	h = st.Health()
+	res.health = st.Health()
 	if err := st.Close(); err != nil {
 		t.Fatal(err)
 	}
-	return h.Flushes - start, h
+	w1, c1 := procIO(t)
+	res.commits, res.bytes, res.calls = res.health.Flushes-f0, w1-w0, c1-c0
+	return res
 }
 
 // TestWriteLoadPrefill gives the database below BATTERY_WRITELOAD_PREFILL the history of a
@@ -178,8 +213,34 @@ func TestWriteLoadMeasure(t *testing.T) {
 	if v, err := time.ParseDuration(os.Getenv("BATTERY_WRITELOAD_FLUSH")); err == nil && v > 0 {
 		flush = v
 	}
-	commits, h := runLoad(t, dir, hours, flush)
-	t.Logf("%d h, flush every %s: %d write transactions, database %d bytes", hours, flush, commits, h.SizeBytes)
+	warmup := 24
+	if v, err := strconv.Atoi(os.Getenv("BATTERY_WRITELOAD_WARMUP")); err == nil && v >= 0 {
+		warmup = v
+	}
+	res := runLoad(t, dir, warmup, hours, flush)
+	t.Logf("%d h after %d h of warm-up, flush every %s: %d writes (%d into the database), database %d bytes; %d bytes in %d write calls (%.1f KB/h)",
+		hours, warmup, flush, res.commits, res.health.Merges, res.health.SizeBytes, res.bytes, res.calls, float64(res.bytes)/1024/float64(hours))
+}
+
+// procIO answers the bytes this process handed to write calls and the number of those calls
+// (/proc/self/io's wchar and syscw): with nothing else writing during runLoad, what the store
+// wrote to the database, its journal and the shared memory index.
+func procIO(t testing.TB) (wchar, syscw int64) {
+	b, err := os.ReadFile("/proc/self/io")
+	if err != nil {
+		t.Skipf("no /proc/self/io: %v", err)
+	}
+	for _, l := range strings.Split(string(b), "\n") {
+		k, v, _ := strings.Cut(l, ": ")
+		n, _ := strconv.ParseInt(strings.TrimSpace(v), 10, 64)
+		switch k {
+		case "wchar":
+			wchar = n
+		case "syscw":
+			syscw = n
+		}
+	}
+	return wchar, syscw
 }
 
 // A report that repeats a device's values queues nothing: only its timestamps moved, and they
@@ -223,9 +284,9 @@ func TestWriteOnlyChanges(t *testing.T) {
 	}
 	st.Flush()
 	clock = clock.Add(CurrentRefresh)
-	report(2.7) // the same value, but the row's timestamps are older than CurrentRefresh
-	if p := st.Health().Pending; p != 1 {
-		t.Fatalf("the refresh queued %d rows, want 1", p)
+	report(2.7) // the same value, but the row's timestamps are older than CurrentRefresh (and the day's row is due)
+	if p := st.Health().Pending; p != 2 {
+		t.Fatalf("the refresh queued %d rows, want 2 (the current row and the day's sample)", p)
 	}
 	st.Flush()
 	clock = clock.Add(3 * time.Minute)
@@ -247,3 +308,64 @@ func TestWriteOnlyChanges(t *testing.T) {
 		t.Fatalf("a second Persist queued %d rows", p)
 	}
 }
+
+// A device learnt again as it was writes nothing: its row only when a field changed or its
+// last_seen moved by SeenRefresh, its slots only when they differ.
+func TestLearnWritesOnlyChanges(t *testing.T) {
+	st, err := store.Open(store.Config{AddonDir: t.TempDir(), Log: t.Logf})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	r := New(Options{Store: st, Log: t.Logf})
+	d := &device{Device: store.Device{Interface: "HmIP-RF", Address: "A", Model: "HmIP-SWDO", Power: "battery", FirstSeen: 1, LastSeen: 1}}
+	pending := func() int { n, _ := st.Pending(); return n }
+	r.upsertLocked(d)
+	if pending() != 1 {
+		t.Fatal("a new device is written")
+	}
+	if err := st.WriteDevices(); err != nil || pending() != 0 {
+		t.Fatalf("WriteDevices: %v %d", err, pending())
+	}
+	d.LastSeen = 1 + SeenRefresh.Milliseconds() - 1
+	r.upsertLocked(d)
+	if pending() != 0 {
+		t.Fatal("only last_seen moved, by less than SeenRefresh")
+	}
+	d.LastSeen = 1 + SeenRefresh.Milliseconds()
+	r.upsertLocked(d)
+	if pending() != 1 {
+		t.Fatal("last_seen moved by SeenRefresh")
+	}
+	st.WriteDevices()
+	d.Firmware = "1.2.3"
+	r.upsertLocked(d)
+	if pending() != 1 {
+		t.Fatal("a changed firmware is written")
+	}
+	st.WriteDevices()
+	// the slots: written once, again only when they differ
+	obs := &slotObserver{slots: []batteries.Slot{{Count: 2, Type: "AAA"}}}
+	r.o.Observer = obs
+	r.profileLocked(context.Background(), d, true)
+	if pending() != 1 {
+		t.Fatal("the first slots are written")
+	}
+	st.WriteDevices()
+	r.profileLocked(context.Background(), d, true)
+	if pending() != 0 {
+		t.Fatal("the same slots again")
+	}
+	obs.slots = []batteries.Slot{{Count: 3, Type: "AAA"}}
+	r.profileLocked(context.Background(), d, true)
+	if pending() != 1 {
+		t.Fatal("changed slots are written")
+	}
+}
+
+type slotObserver struct{ slots []batteries.Slot }
+
+func (o *slotObserver) Profile(context.Context, store.Device, float64) batteries.Profile {
+	return batteries.Profile{Power: "battery", Slots: o.slots}
+}
+func (o *slotObserver) Observe(context.Context, store.Device, detect.Obs) {}

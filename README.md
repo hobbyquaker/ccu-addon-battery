@@ -307,16 +307,22 @@ Addon-Daten und kann es für dieses Addon ausschalten; die Datenbank ist dann in
 einer Wiederherstellung kommt die Kopie dorthin zurück, wo die Datenbank liegt, außer die Datei dort
 ist neuer; ist der Stick dann nicht eingesteckt, landet die Datenbank auf der Benutzerpartition, und
 die Einstellungsseite sagt das. Auf einem älteren openccu-lite legt das Addon selbst eine Kopie an
-derselben Stelle ab, täglich oder – auf der Einstellungsseite wählbar – wöchentlich, was die SD-Karte
-schont.
+derselben Stelle ab, täglich oder – auf der Einstellungsseite wählbar – wöchentlich, und nur, was sich
+geändert hat: die Kopie der Datenbank nur, wenn sich die Datenbank selbst geändert hat, sonst die
+kleine Kopie ihres Änderungsprotokolls, und nichts, wenn sich nichts geändert hat.
 
-**Schreiben auf die SD-Karte:** Neue Werte sammelt das Addon im Arbeitsspeicher und schreibt sie
-gesammelt in die Datenbank, standardmäßig alle 30 Minuten; auf der Einstellungsseite (*Datenbank*)
-lässt sich 1, 5, 10, 30 oder 60 Minuten wählen. Ein längerer Abstand schreibt seltener; bei einem
-Stromausfall gehen die Spannungswerte von höchstens so langer Zeit verloren. Batteriewechsel, Ihre
-Eingaben und die Einstellungen werden immer sofort geschrieben. Ein Bericht, der nur dieselben
-Werte wiederholt, schreibt nichts, und ebenso wenig ein kurzer Sprung der Spannung um 0,1 V, der
-gleich wieder zurückgeht (oben, *Was aufgezeichnet wird*).
+**Schreiben auf die SD-Karte:** Das Addon schreibt so wenig wie möglich. Neue Werte sammelt es im
+Arbeitsspeicher und hängt standardmäßig alle 6 Stunden nur die neuen an ein kleines
+Änderungsprotokoll neben der Datenbank an (eine kurze Zeile je Wert); die Datenbank selbst übernimmt
+das Protokoll selten – nach 30 Tagen, beim nächsten Start und vor einem Export –, denn jedes Schreiben
+in die Datenbank schreibt ganze 4-KB-Seiten für wenige Bytes neu. In einer Simulation mit 100
+Batteriegeräten sind das etwa 4 KB pro Stunde, mit 1.5.10 waren es 53 KB. Auf der Einstellungsseite
+(*Datenbank*) lässt sich 1, 5, 10, 30 oder 60 Minuten oder 3, 6 oder 12 Stunden wählen. Bei einem
+Stromausfall gehen die Spannungswerte von höchstens einem Abstand verloren, sonst nichts: Eine Zeile
+des Protokolls, die ein Stromausfall abgeschnitten hat, wird für sich allein verworfen.
+Batteriewechsel, Ihre Eingaben und die Einstellungen werden immer sofort geschrieben. Ein Bericht,
+der nur dieselben Werte wiederholt, schreibt nichts, und ebenso wenig ein kurzer Sprung der Spannung
+um 0,1 V, der gleich wieder zurückgeht (oben, *Was aufgezeichnet wird*).
 
 Das Verschieben ist sicher: Die Schreiber halten an (neue Werte warten im Arbeitsspeicher), die
 ausstehenden Zeilen werden geschrieben, mit `VACUUM INTO` entsteht eine konsistente Kopie, die
@@ -329,7 +335,7 @@ sich aus anderswo eine neue Datenbank.
 
 Die Einstellungen sind `storage`, `write_interval` (Minuten) und `backup_copy_days` in
 `/usr/local/addons/battery/etc/battery.json`
-(`{"storage": {"location": "usb:<label>", "folder": "battery"}, "write_interval": 30}`; ein Stick ohne
+(`{"storage": {"location": "usb:<label>", "folder": "battery"}, "write_interval": 360}`; ein Stick ohne
 Namen steht dort als `usb-uuid:<uuid>` oder `usb-path:/media/usb<N>`); die Einzelheiten stehen in
 [docs/storage.md](docs/storage.md).
 

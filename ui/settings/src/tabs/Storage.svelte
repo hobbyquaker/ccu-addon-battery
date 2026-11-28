@@ -63,10 +63,13 @@
     let moving = $state(false);
     // why the last move failed: it stays on the page until the next try, a toast alone is gone too soon
     let moveError = $state('');
-    // the write interval: 1, 5, 10, 30 (the default) or 60 minutes (the backend's IntervalChoices)
-    const INTERVALS = [1, 5, 10, 30, 60];
-    const INTERVAL_DEFAULT = 30;
-    let interval = $state(INTERVAL_DEFAULT);
+    // the write interval in minutes: the choices and the default come from the backend
+    // (IntervalChoices: 1 minute to 12 hours, 6 hours by default); these only until it answered
+    const INTERVALS_FALLBACK = [1, 5, 10, 30, 60, 180, 360, 720];
+    const INTERVAL_FALLBACK = 360;
+    let intervals = $derived(health?.interval_choices?.length ? health.interval_choices : INTERVALS_FALLBACK);
+    let intervalDefault = $derived(health?.interval_default ?? INTERVAL_FALLBACK);
+    let interval = $state(INTERVAL_FALLBACK);
     let savingInterval = $state(false);
     // the age of the addon's own backup copy (daily mode): 1 or 7 days
     const COPY_DAYS = [1, 7];
@@ -83,7 +86,7 @@
             const cur = r.candidates.find((c) => c.current);
             if (cur) target = cur.id;
             if (r.health.location.folder) folder = r.health.location.folder;
-            interval = r.health.interval_minutes ?? INTERVAL_DEFAULT;
+            interval = r.health.interval_minutes ?? r.health.interval_default ?? INTERVAL_FALLBACK;
             copyDays = r.backup?.copy_days ?? 1;
             loaded = true;
         } catch (e) {
@@ -117,8 +120,14 @@
     }
 
     function intervalLabel(n: number): string {
-        const label = n === 1 ? kit.t('storage.interval.minute') : kit.t('storage.interval.minutes', {n: String(n)});
-        return n === INTERVAL_DEFAULT ? kit.t('storage.interval.default', {label}) : label;
+        let label: string;
+        if (n % 60 === 0) {
+            const h = n / 60;
+            label = h === 1 ? kit.t('storage.interval.hour') : kit.t('storage.interval.hours', {n: String(h)});
+        } else {
+            label = n === 1 ? kit.t('storage.interval.minute') : kit.t('storage.interval.minutes', {n: String(n)});
+        }
+        return n === intervalDefault ? kit.t('storage.interval.default', {label}) : label;
     }
 
     async function saveInterval(): Promise<void> {
@@ -202,7 +211,11 @@
             <dt>{kit.t('storage.size')}</dt>
             <dd>{formatBytes(health.size_bytes)}</dd>
             <dt>{kit.t('storage.pending')}</dt>
-            <dd>{health.pending}</dd>
+            <dd data-testid="storage-pending">{health.pending}</dd>
+            <dt>{kit.t('storage.delta')}</dt>
+            <dd data-testid="storage-delta">
+                {health.delta_rows ? kit.t('storage.delta.rows', {n: String(health.delta_rows), size: formatBytes(health.delta_bytes ?? 0)}) : kit.t('storage.delta.none')}
+            </dd>
             {#if health.dropped}
                 <dt>{kit.t('storage.dropped')}</dt>
                 <dd>{health.dropped}</dd>
@@ -245,7 +258,7 @@
         <div class="st-form">
             <label for="st-interval">{kit.t('storage.interval.label')}</label>
             <select id="st-interval" class="hmm-select" bind:value={interval} disabled={health.interval_fixed} data-testid="storage-interval">
-                {#each INTERVALS as n (n)}
+                {#each intervals as n (n)}
                     <option value={n}>{intervalLabel(n)}</option>
                 {/each}
             </select>
@@ -256,7 +269,7 @@
             <p class="kit-muted">{kit.t('storage.interval.admin')}</p>
         {/if}
         <div class="st-actions">
-            <button type="button" class="hmm-button" onclick={saveInterval} disabled={!admin || savingInterval || health.interval_fixed || interval === (health.interval_minutes ?? INTERVAL_DEFAULT)}>
+            <button type="button" class="hmm-button" onclick={saveInterval} disabled={!admin || savingInterval || health.interval_fixed || interval === (health.interval_minutes ?? intervalDefault)}>
                 {kit.t('storage.interval.save')}
             </button>
         </div>

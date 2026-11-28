@@ -2,6 +2,23 @@
 
 ## [Unreleased]
 
+- **Every system: the addon writes far less to the SD card.** New readings are no longer written into
+  the database at every write interval: only the new ones are appended to a small change log beside
+  it (`battery.db-delta`, one short line per value), and the database takes the log in rarely - after
+  30 days, at the next start and before an export. Every write into the database rewrites whole 4 KB
+  pages for a few bytes, so this is what costs. In a simulation of 100 battery devices over 60 days
+  the addon writes about 4 KB an hour instead of 53 KB. A device that is learnt again unchanged
+  writes nothing, and the settings file is written only when it changes.
+- **The write interval is 6 hours by default** (it was 30 minutes); the settings page offers 1, 5, 10,
+  30 or 60 minutes and 3, 6 or 12 hours. An interval you chose yourself stays. At a power cut the
+  readings of at most one interval are lost, nothing else: every line of the change log carries a
+  checksum, and a line a power cut cut off is dropped on its own. Battery changes, your entries and
+  the settings are still written at once, and the readings that led to a battery change with them.
+  The *Database* tab shows the change log's rows.
+- **Backups:** the copy for a system backup holds the change log too, and the database is not
+  rewritten for it. On a CCU3, OpenCCU and an older openccu-lite the addon's own copy is renewed only
+  when something changed - the database's full copy only when the database itself changed, otherwise
+  the change log's small one - and not at all when nothing changed.
 - **The change dialog says what to enter.** A line above the battery slots asks for the vendor and product line of
   the batteries just inserted, not of the ones taken out: a battery's life runs from this change to the next one.
 

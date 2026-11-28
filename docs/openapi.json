@@ -3045,7 +3045,7 @@
   },
   "/api/v1/storage": {
    "get": {
-    "summary": "the database's location, health, the candidate locations and its part in the system backup (backup: mode system or daily, last, error, notice, copy_days in daily mode); the health carries the write interval (interval_minutes, and interval_fixed when the daemon's -flush flag sets it)",
+    "summary": "the database's location, health, the candidate locations and its part in the system backup (backup: mode system or daily, last, error, notice, copy_days in daily mode); the health carries the write interval (interval_minutes, interval_choices, interval_default, and interval_fixed when the daemon's -flush flag sets it), the rows held in RAM (pending) and the rows of the change log the database has not taken in yet (delta_rows, delta_bytes; last_merge and merges: when and how often the database took the log in during this run)",
     "responses": {
      "200": {
       "description": "OK",
@@ -3229,7 +3229,7 @@
   },
   "/api/v1/storage/interval": {
    "put": {
-    "summary": "set the write interval (administrators): how long reports wait in RAM before they are written in one transaction; minutes is one of 1, 5, 10, 30 (the default), 60. Answers the storage health with interval_minutes",
+    "summary": "set the write interval (administrators): how long reports wait in RAM before they are written - the new history rows appended to the change log, the changed device rows into the database; minutes is one of 1, 5, 10, 30, 60, 180, 360 (the default), 720. Answers the storage health with interval_minutes",
     "requestBody": {
      "required": true,
      "content": {

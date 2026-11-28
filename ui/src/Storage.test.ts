@@ -122,4 +122,37 @@ describe('the Database tab: USB sticks', () => {
         await fireEvent.change(select, {target: {value: 'usb:BATTERY'}});
         await waitFor(() => expect(screen.queryByTestId('storage-move-error')).toBeNull());
     });
+
+    it('offers the write interval from minutes to hours, six hours by default, and shows the change log', async () => {
+        serve({status: 200, body: {ok: true, storage: health}});
+        render(Storage, {active: true, path: ''});
+        const select = (await screen.findByTestId('storage-interval')) as HTMLSelectElement;
+        expect([...select.options].map((o) => o.textContent?.trim())).toEqual([
+            '1 minute',
+            '5 minutes',
+            '10 minutes',
+            '30 minutes',
+            '1 hour',
+            '3 hours',
+            '6 hours (default)',
+            '12 hours',
+        ]);
+        expect(select.value).toBe('360');
+        expect(screen.getByTestId('storage-delta').textContent?.trim()).toBe('empty');
+    });
+
+    it('takes the choices from the backend and names the rows of the change log', async () => {
+        const h = {...health, interval_choices: [30, 60, 120], interval_default: 60, interval_minutes: 30, delta_rows: 42, delta_bytes: 4096};
+        moves = [];
+        vi.stubGlobal(
+            'fetch',
+            vi.fn(async () => new Response(JSON.stringify({health: h, candidates: CANDIDATES}), {status: 200, headers: {'Content-Type': 'application/json'}})),
+        );
+        render(Storage, {active: true, path: ''});
+        const select = (await screen.findByTestId('storage-interval')) as HTMLSelectElement;
+        expect([...select.options].map((o) => o.textContent?.trim())).toEqual(['30 minutes', '1 hour (default)', '2 hours']);
+        expect(select.value).toBe('30');
+        expect(screen.getByTestId('storage-delta').textContent).toContain('42 rows');
+        expect(screen.getByTestId('storage-delta').textContent).toContain('not yet in the database');
+    });
 });

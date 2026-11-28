@@ -288,14 +288,19 @@ it off for this addon; the database is then in no backup. After a restore the co
 the database lives, unless the file there is newer; a stick that is not plugged in then gets the
 database on the user partition, and the settings page says so. On an older openccu-lite the addon
 keeps a copy in the same place itself, renewed daily or - a choice on the settings page - weekly,
-which spares the SD card.
+and only what changed: the copy of the database only when the database itself changed, otherwise
+the small copy of its change log, and nothing when nothing changed.
 
-**Writing to the SD card:** the addon keeps new values in memory and writes them to the database
-together, every 30 minutes by default; the settings page (*Database*) offers 1, 5, 10, 30 or 60
-minutes. A longer interval writes less often; at a power cut the voltage readings of at most that
-long are lost. Battery changes, your entries and the settings are always written at once. A report
-that only repeats the same values writes nothing, and neither does a short 0.1 V flip of the
-voltage that goes back (above, *What it records*).
+**Writing to the SD card:** the addon writes as little as it can. It keeps new values in memory and,
+every 6 hours by default, appends only the new ones to a small change log beside the database (one
+short line per value); the database itself takes the log in rarely - after 30 days, at the next
+start and before an export - because every write into the database rewrites whole 4 KB pages for a
+few bytes. In a simulation of 100 battery devices this is about 4 KB an hour, against 53 KB with
+1.5.10. The settings page (*Database*) offers 1, 5, 10, 30 or 60 minutes and 3, 6 or 12 hours. At a
+power cut the voltage readings of at most one interval are lost, nothing else: a line of the log
+that a power cut cut off is dropped on its own. Battery changes, your entries and the settings are
+always written at once. A report that only repeats the same values writes nothing, and neither does
+a short 0.1 V flip of the voltage that goes back (above, *What it records*).
 
 The move is safe: the writers pause (new values wait in memory), the pending rows are written, a
 consistent copy is made with `VACUUM INTO`, the copy is verified (`integrity_check`, the row count
@@ -307,7 +312,7 @@ somewhere else on its own.
 
 The settings are `storage`, `write_interval` (minutes) and `backup_copy_days` in
 `/usr/local/addons/battery/etc/battery.json`
-(`{"storage": {"location": "usb:<label>", "folder": "battery"}, "write_interval": 30}`; a stick without a
+(`{"storage": {"location": "usb:<label>", "folder": "battery"}, "write_interval": 360}`; a stick without a
 label is `usb-uuid:<uuid>` or `usb-path:/media/usb<N>` there); the details are in
 [docs/storage.md](docs/storage.md).
 

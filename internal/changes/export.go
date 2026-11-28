@@ -63,6 +63,11 @@ func (s *Service) ExportJSON(ctx context.Context, w io.Writer, version string) e
 	if err != nil {
 		return err
 	}
+	// the readings of the change log and of RAM go into the database first, so the SQL below
+	// sees them
+	if err := s.o.Store.Flush(); err != nil {
+		return err
+	}
 	bw := bufio.NewWriterSize(w, 64<<10)
 	defer bw.Flush()
 	head, _ := json.Marshal(map[string]any{"format": "ccu-addon-battery-export", "format_version": 1, "version": version, "exported_at": s.o.Now().UTC().Format(time.RFC3339)})

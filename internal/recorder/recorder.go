@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -113,14 +114,36 @@ type device struct {
 	// supplySince is when the reports began to say the other power source than the one in force
 	// (SupplyHold; 0: they agree)
 	supplySince int64
+	// rowWritten is the device row as the store has it, slotsWritten its slots (nil: not written
+	// in this run): a learn that finds the device as it was writes nothing
+	rowWritten   store.Device
+	slotsWritten *[]store.Slot
+}
+
+// SeenRefresh is how long a device row may lag behind in its last_seen alone before a learn
+// writes it again.
+const SeenRefresh = 24 * time.Hour
+
+// upsertLocked writes the device row when it differs from the one the store has, or only its
+// last_seen moved by SeenRefresh (the caller holds the lock).
+func (r *Recorder) upsertLocked(d *device) {
+	a, b := d.Device, d.rowWritten
+	same := a.Interface == b.Interface && a.Address == b.Address && a.Model == b.Model && a.Firmware == b.Firmware && a.Power == b.Power &&
+		a.VoltageDP == b.VoltageDP && a.LowBatDP == b.LowBatDP && a.FirstSeen == b.FirstSeen && b.RetiredAt == 0
+	if same && a.LastSeen-b.LastSeen < SeenRefresh.Milliseconds() {
+		return
+	}
+	r.o.Store.UpsertDevice(a)
+	d.rowWritten = a
 }
 
 // CurrentRefresh is how long a device's current row may lag behind in its timestamps alone
-// (voltage_ts, last_report) before it is written again. A report that changes a value, or that
-// writes a sample row, writes the row at once; the timestamps are what most reports change, and
-// they are back from the system at the next start anyway (the seed), so they need not cost a
-// write on every report. The rows still lagging are written when the recorder stops.
-const CurrentRefresh = 6 * time.Hour
+// (voltage_ts, last_report), or in a voltage the flap filter holds back, before it is written
+// again. A report that changes another value, or that writes a sample row, writes the row at once;
+// the timestamps are what most reports change, and they are back from the system at the next
+// start anyway (the seed), so they need not cost a write on every report. The rows still lagging
+// are written when the recorder stops.
+const CurrentRefresh = 24 * time.Hour
 
 // New makes a recorder; Run starts it.
 func New(o Options) *Recorder {
@@ -261,6 +284,11 @@ func (r *Recorder) Run(ctx context.Context) error {
 // failed; it answers how many devices became tracked that were not before.
 func (r *Recorder) learn(ctx context.Context, only []string) int {
 	added, failed, err := r.learnDevices(ctx, only)
+	// what the learn changed in the device rows goes into the database now, in one transaction
+	// (nothing when every device was as it was): the statistics and the API read them there
+	if werr := r.o.Store.WriteDevices(); werr != nil {
+		r.logf("recorder: writing the device rows: %v (kept for the next write)", werr)
+	}
 	now := r.o.Now()
 	if err != nil {
 		failed = map[string]error{"": err}
@@ -373,7 +401,7 @@ func (r *Recorder) loadStore(ctx context.Context) {
 		if d.RetiredAt != 0 {
 			continue
 		}
-		r.devs[d.Interface+"."+d.Address] = &device{Device: d, hmip: strings.HasPrefix(d.Interface, "HmIP"), tracked: d.VoltageDP != "" || d.LowBatDP != "",
+		r.devs[d.Interface+"."+d.Address] = &device{Device: d, rowWritten: d, hmip: strings.HasPrefix(d.Interface, "HmIP"), tracked: d.VoltageDP != "" || d.LowBatDP != "",
 			cur: store.Current{Interface: d.Interface, Address: d.Address}}
 	}
 	for _, c := range curs {
@@ -518,7 +546,7 @@ func (r *Recorder) learnDevices(ctx context.Context, only []string) (added int, 
 			}
 			if ex.tracked {
 				r.profileLocked(ctx, ex, true)
-				r.o.Store.UpsertDevice(ex.Device)
+				r.upsertLocked(ex)
 			}
 			r.mu.Unlock()
 		}
@@ -559,7 +587,10 @@ func (r *Recorder) profileLocked(ctx context.Context, d *device, slots bool) {
 		for _, s := range d.profile.Slots {
 			sl = append(sl, store.Slot{Count: s.Count, Type: s.Type, Chemistry: s.Chemistry, Rechargeable: s.Chemistry == "nimh"})
 		}
-		r.o.Store.PutSlots(d.Interface, d.Address, sl)
+		if d.slotsWritten == nil || !slices.Equal(sl, *d.slotsWritten) {
+			r.o.Store.PutSlots(d.Interface, d.Address, sl)
+			d.slotsWritten = &sl
+		}
 	}
 }
 
@@ -593,7 +624,7 @@ func (r *Recorder) Reprofile(ctx context.Context) {
 	for _, d := range r.devs {
 		if d.tracked {
 			r.profileLocked(ctx, d, true)
-			r.o.Store.UpsertDevice(d.Device)
+			r.upsertLocked(d)
 		}
 	}
 }
@@ -671,6 +702,7 @@ func (r *Recorder) retire(iface string, addresses []string) {
 			}
 		}
 	}
+	r.o.Store.WriteDevices()
 }
 
 // seed reads the state store for the keys (what it keeps: the low-battery flags, UNREACH), then
@@ -827,10 +859,10 @@ func (r *Recorder) apply(e litesource.Event, live bool) {
 			changed = true
 			if s == "EXTERNAL" && d.Power != "external" {
 				d.Power = "external"
-				r.o.Store.UpsertDevice(d.Device)
+				r.upsertLocked(d)
 			} else if s != "EXTERNAL" && d.Power == "external" && d.profile.Power != "" && d.profile.Power != "external" {
 				d.Power = d.profile.Power
-				r.o.Store.UpsertDevice(d.Device)
+				r.upsertLocked(d)
 			}
 		}
 	case "LOW_BAT", "LOWBAT":
@@ -963,7 +995,7 @@ func (r *Recorder) supplyLocked(d *device, ms int64) {
 		r.logf("recorder: %s %s (%s): back on its batteries (voltage %s), detected automatically", d.Interface, d.Address, d.Model, voltageText(d.cur.Voltage))
 	}
 	r.profileLocked(r.ctx, d, false)
-	r.o.Store.UpsertDevice(d.Device)
+	r.upsertLocked(d)
 }
 
 func orDash(s string) string {

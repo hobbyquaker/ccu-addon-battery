@@ -434,6 +434,16 @@ func TestMoveSuccess(t *testing.T) {
 	if _, err := os.Stat(oldPath); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal("old file should be removed")
 	}
+	// the row of the move waits in the change log beside the new file
+	if h := s.Health(); h.Delta != 1 || h.Pending != 0 {
+		t.Fatalf("the row written during the move: %+v", h)
+	}
+	if _, err := os.Stat(DeltaPath(want)); err != nil {
+		t.Fatalf("the change log beside the new file: %v", err)
+	}
+	if err := s.Flush(); err != nil {
+		t.Fatal(err)
+	}
 	c, _ := s.Counts(ctx)
 	if c["samples"] != 501 {
 		t.Fatalf("rows after move: %v", c)
@@ -535,6 +545,7 @@ func TestMoveFailures(t *testing.T) {
 		s.AddSample(Sample{Interface: "HmIP-RF", Address: "DEVA", TS: 7, Voltage: f64(1.0), Source: "live"})
 		return boom
 	}})
+	s.Flush()
 	if c, _ := s.Counts(ctx); c["samples"] != 101 {
 		t.Fatalf("the batch of a failed move was lost: %v", c)
 	}
@@ -579,8 +590,12 @@ func TestUnavailableAndDegraded(t *testing.T) {
 	if !s.Retry() || !s.Available() {
 		t.Fatalf("retry: %+v", s.Health())
 	}
+	if h := s.Health(); h.Delta != 5 || h.Pending != 0 {
+		t.Fatalf("batch after retry: %+v", h)
+	}
+	s.Flush()
 	if c, _ := s.Counts(context.Background()); c["samples"] != 5 {
-		t.Fatalf("batch after retry: %v", c)
+		t.Fatalf("batch after retry, taken into the database: %v", c)
 	}
 	// the stick goes away: the next flush fails, the store is degraded, the batch is kept
 	os.RemoveAll(stick)
@@ -596,7 +611,7 @@ func TestUnavailableAndDegraded(t *testing.T) {
 func TestInterval(t *testing.T) {
 	s, dir := testStore(t, nil)
 	settings := filepath.Join(dir, "etc", "battery.json")
-	if s.Interval() != IntervalDefault || s.Health().Interval != 30 || s.Health().Fixed {
+	if s.Interval() != IntervalDefault || s.Health().Interval != 360 || s.Health().Fixed {
 		t.Fatalf("default: %s %+v", s.Interval(), s.Health())
 	}
 	if err := SaveLocation(settings, Location{ID: "userfs"}); err != nil {

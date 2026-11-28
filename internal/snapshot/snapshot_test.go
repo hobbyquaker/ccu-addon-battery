@@ -50,13 +50,13 @@ func TestHookAndRestore(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()
 	// nothing yet: no snapshot, no error
-	if msg, err := Hook(ctx, dir, noMounts); err != nil || !strings.Contains(msg, "no database yet") {
+	if msg, err := Hook(ctx, dir, noMounts, nil); err != nil || !strings.Contains(msg, "no database yet") {
 		t.Fatal(msg, err)
 	}
 	st := fill(t, dir, noMounts, "HmIP-SWDO")
 	defer st.Close()
 	// the hook runs while the daemon has the file open (WAL)
-	msg, err := Hook(ctx, dir, noMounts)
+	msg, err := Hook(ctx, dir, noMounts, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -117,7 +117,7 @@ func TestRestoreStickMissing(t *testing.T) {
 		t.Fatal(err)
 	}
 	st := fill(t, dir, mounts, "HM-Sec-SC-2")
-	if _, err := Hook(ctx, dir, mounts); err != nil {
+	if _, err := Hook(ctx, dir, mounts, nil); err != nil {
 		t.Fatal(err)
 	}
 	st.Close()
@@ -265,5 +265,174 @@ func copyFile(t *testing.T, src, dst string) {
 	}
 	if err := os.WriteFile(dst, b, 0o600); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// histStore opens a store at dir with a device in the database and samples in the change log.
+func histStore(t *testing.T, dir string) *store.Store {
+	t.Helper()
+	st := fill(t, dir, noMounts, "HmIP-SWDO")
+	for i := 0; i < 3; i++ {
+		st.AddSample(store.Sample{Interface: "HmIP-RF", Address: "000A", TS: int64(1000 + i), Voltage: ptr(1.4), Source: "live"})
+	}
+	if err := st.Persist(); err != nil {
+		t.Fatal(err)
+	}
+	return st
+}
+
+func ptr(v float64) *float64 { return &v }
+
+func samples(t *testing.T, path string) int {
+	t.Helper()
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var n int
+	if err := db.QueryRow("SELECT COUNT(*) FROM samples").Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+// The hook asks the daemon for its RAM rows, copies the change log first and the database next;
+// a restore brings both back, and the start takes the log in.
+func TestHookCarriesTheChangeLog(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	st := histStore(t, dir)
+	defer st.Close()
+	st.AddSample(store.Sample{Interface: "HmIP-RF", Address: "000A", TS: 2000, Voltage: ptr(1.3), Source: "live"})
+	asked := 0
+	msg, err := Hook(ctx, dir, noMounts, func(context.Context) error { asked++; return st.Persist() })
+	if err != nil || asked != 1 || !strings.Contains(msg, "change log") {
+		t.Fatal(msg, err, asked)
+	}
+	if samples(t, For(dir).Path()) != 0 {
+		t.Fatal("the snapshot of the database took the log in")
+	}
+	d, err := os.ReadFile(stagedDelta(dir))
+	if err != nil || strings.Count(string(d), "\n") != 5 { // header and four samples
+		t.Fatalf("the log's copy: %v %q", err, d)
+	}
+	// a daemon that does not answer: the snapshot is made all the same, and says so
+	msg, err = Hook(ctx, dir, noMounts, func(context.Context) error { return os.ErrDeadlineExceeded })
+	if err != nil || !strings.Contains(msg, "did not write its RAM rows") {
+		t.Fatal(msg, err)
+	}
+	// a restore onto a new system: both files come back, the start takes the log in
+	fresh := t.TempDir()
+	os.MkdirAll(filepath.Join(fresh, Staging), 0o750)
+	copyFile(t, For(dir).Path(), filepath.Join(fresh, Staging, store.FileName))
+	copyFile(t, stagedDelta(dir), stagedDelta(fresh))
+	if r, err := Restore(fresh, noMounts, true, quiet); r != backup.Restored || err != nil {
+		t.Fatal(r, err)
+	}
+	live := filepath.Join(fresh, "var", store.FileName)
+	if _, err := os.Stat(store.DeltaPath(live)); err != nil {
+		t.Fatal("the log did not come back beside the database")
+	}
+	if _, err := os.Stat(stagedDelta(fresh)); !os.IsNotExist(err) {
+		t.Fatal("the staging keeps the log's copy after the restore")
+	}
+	st2, err := store.Open(store.Config{AddonDir: fresh, Log: quiet})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st2.Close()
+	if c, _ := st2.Counts(ctx); c["samples"] != 4 {
+		t.Fatalf("after the start: %v", c)
+	}
+}
+
+// A restore without a log's copy removes the log of the database it replaces; a live log newer
+// than the snapshot keeps the live data.
+func TestRestoreAndTheLiveLog(t *testing.T) {
+	dir := t.TempDir()
+	st := histStore(t, dir)
+	if _, err := Hook(context.Background(), dir, noMounts, nil); err != nil {
+		t.Fatal(err)
+	}
+	st.Close()
+	live := filepath.Join(dir, "var", store.FileName)
+	snap := For(dir).Path()
+	// the live log is newer than the snapshot: the live data stays
+	os.Remove(For(dir).DataDir + "/.snapshot-" + store.FileName + ".json") // as after a restore: not our own
+	old := time.Now().Add(-time.Hour)
+	os.Chtimes(snap, old, old)
+	os.Chtimes(live, old.Add(-time.Hour), old.Add(-time.Hour))
+	os.Remove(live + "-wal")
+	if r, err := Restore(dir, noMounts, false, quiet); r != backup.Kept || err != nil {
+		t.Fatal(r, err)
+	}
+	if _, err := os.Stat(store.DeltaPath(live)); err != nil {
+		t.Fatal("the live log went")
+	}
+	// the snapshot is newer than both, and has no log: the live log goes with the database
+	os.Remove(stagedDelta(dir))
+	older := time.Now().Add(-3 * time.Hour)
+	os.Chtimes(store.DeltaPath(live), older, older)
+	os.Chtimes(live, older, older)
+	if r, err := Restore(dir, noMounts, true, quiet); r != backup.Restored || err != nil {
+		t.Fatal(r, err)
+	}
+	if _, err := os.Stat(store.DeltaPath(live)); !os.IsNotExist(err) {
+		t.Fatal("the replaced database's log stays")
+	}
+}
+
+// Where the addon keeps its own copy, a check renews only what changed: nothing when nothing
+// changed, the log's copy alone when only readings came, the database's when it changed.
+func TestRunnerRenewsWhatChanged(t *testing.T) {
+	t.Setenv("INVOCATION_ID", "")
+	ctx := context.Background()
+	dir := t.TempDir()
+	st := histStore(t, dir)
+	defer st.Close()
+	r := &Runner{AddonDir: dir, Store: st, Log: quiet}
+	r.Init()
+	r.Check(ctx, 0)
+	s := For(dir)
+	dbT, logT := mtime(s.Path()), mtime(stagedDelta(dir))
+	if dbT.IsZero() || logT.IsZero() {
+		t.Fatal("the first copy holds both")
+	}
+	// nothing changed: nothing is written, however old the copy
+	time.Sleep(20 * time.Millisecond)
+	r.Check(ctx, 0)
+	if !mtime(s.Path()).Equal(dbT) || !mtime(stagedDelta(dir)).Equal(logT) {
+		t.Fatal("an unchanged store was copied again")
+	}
+	// readings only: the log's copy is renewed, the database's stays
+	st.AddSample(store.Sample{Interface: "HmIP-RF", Address: "000A", TS: 5000, Voltage: ptr(1.2), Source: "live"})
+	r.Check(ctx, time.Hour)
+	if !mtime(stagedDelta(dir)).Equal(logT) {
+		t.Fatal("the log's copy was renewed before it was an hour old")
+	}
+	r.Check(ctx, 0)
+	if !mtime(s.Path()).Equal(dbT) || mtime(stagedDelta(dir)).Equal(logT) {
+		t.Fatal("readings alone: only the log's copy is renewed")
+	}
+	if d, _ := os.ReadFile(stagedDelta(dir)); !strings.Contains(string(d), "5000") {
+		t.Fatal("the RAM row is not in the log's copy")
+	}
+	// the database changed (a device row): its copy is renewed
+	time.Sleep(20 * time.Millisecond)
+	st.UpsertDevice(store.Device{Interface: "HmIP-RF", Address: "000A", Model: "HmIP-SWDO-2", Power: "battery"})
+	r.Check(ctx, 0)
+	if mtime(s.Path()).Equal(dbT) || model(t, s.Path()) != "HmIP-SWDO-2" {
+		t.Fatal("the changed database was not copied")
+	}
+	// the log taken in: the database's copy follows, the log's copy goes
+	time.Sleep(20 * time.Millisecond)
+	st.Flush()
+	r.Check(ctx, 0)
+	if samples(t, s.Path()) != 4 {
+		t.Fatal("the copy after the intake lacks the log's rows")
+	}
+	if _, err := os.Stat(stagedDelta(dir)); !os.IsNotExist(err) {
+		t.Fatal("the log's copy stays after the intake")
 	}
 }

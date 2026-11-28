@@ -1,13 +1,15 @@
 # The database and where it lives
 
 The addon keeps everything in one SQLite file, `battery.db` (pure Go `modernc.org/sqlite`, WAL
-mode, `synchronous=NORMAL`). This document is the design of the configurable location and the move.
+mode, `synchronous=FULL`), and the readings of the last weeks in an append-only change log beside
+it, `battery.db-delta`. This document is the design of the writes, the configurable location and
+the move.
 
 ## Tables
 
 | Table | Holds |
 | --- | --- |
-| `meta` | key/value, reserved |
+| `meta` | key/value: the per-device switches (`ignored/…`, `supply/…`), the notifier's state, `delta_applied` (the change log the database took in last) |
 | `devices` | every tracked device: `interface`, `address` (the key), `model`, `firmware`, `power` (`battery`, `mains`, `external`, `fixed`, `unknown`), `voltage_dp` (`0/OPERATING_VOLTAGE`, `4/BATTERY_STATE`, for a self-built device e.g. `1/OPERATING_VOLTAGE` or `5/BATTERY_VOLTAGE`, or empty), `lowbat_dp` (`0/LOW_BAT`, `0/LOWBAT` or empty), `first_seen`, `last_seen`, `retired_at`, `profile_override` (JSON, phase 1) |
 | `slots` | the device's battery slots (count, type, chemistry, rechargeable) - phase 1 fills them |
 | `current` | the last values per device: voltage and its time, `voltage_status`, `low_bat` and since when, `unreach` and since when, `booted`, `last_report` |
@@ -20,20 +22,59 @@ migrations above it.
 
 ## Writes
 
-Reports are applied to the in-memory current values at once and queued as rows; the queue is
-written in one transaction at the **write interval** and at stop (SIGTERM), to spare an SD card.
-A failed write keeps the queue for the next try. The queue is capped at 20,000 rows; beyond it the
-oldest rows are dropped and counted (`dropped` in the health). What a user or a script changes -
-a battery change, an override, a detection's state - is written at once, the queue first.
+Reports are applied to the in-memory current values at once and queued in RAM. At the **write
+interval** (six hours by default) and at stop (SIGTERM) the queue is written - and only what is
+new or changed:
 
-What reaches the queue is only what changed:
+- **device rows** (`devices`, `slots`, retirements) go into the database in one transaction - at
+  the interval, and right after the recorder learnt the devices (a start, a device added or
+  removed) - and only those that changed: a device learnt again with the same model, firmware, power and
+  datapoints writes nothing (its `last_seen` at most once a day), its slots only when they differ.
+  A second row of the same device waiting in RAM replaces the first;
+- **the histories** (`samples`, `events`, the `current` rows) are **appended to the change log**,
+  `battery.db-delta` beside the database: one line per row, about 60 to 120 bytes, one `write` and
+  one `fsync` per interval. A device's current row waiting in RAM is replaced by its newer one.
+
+The database takes the change log in - one transaction for all its rows, then the log is removed -
+only when the log is **30 days** old or holds **2 MiB**, at the **next start**, and before a move,
+an export of the readings (`GET export.json`), an import (`POST samples:bulk`) and a detection run
+(`POST detect`). Between those the store answers every read from the database and the log's rows in
+RAM together, so every page and API sees all readings.
+
+**Why.** SQLite rewrites a whole 4 KiB page for a row of some 30 bytes, and every device's samples
+sit on pages of their own: a daily row of each of 100 devices costs 100 pages in the WAL and again
+at the checkpoint, whatever the interval. The change log costs the rows' own bytes; the intake costs
+about a page per device (more where a page splits), however many rows it brings - so a rare one is
+the cheap one.
+
+**Crash safety.** The log's first line names it (a random id); every line carries the CRC-32 of
+its payload. A power cut during an append leaves a line cut off; the next start reads up to the
+last intact line and drops the rest - never the lines before it, never the database. An append
+that fails is cut back to the last intact line (or, where that fails too, the log is taken into
+the database at the next write instead of appended to). The intake records the log's id in
+`meta.delta_applied` in the same transaction, committed with `synchronous=FULL` before the file is
+removed; a log whose removal a power cut prevented is recognised at the next start and not taken in
+twice. So a power cut loses at most the rows of one write interval, which were still in RAM.
+
+**What is written at once** (`synchronous=FULL`, the RAM rows first - the device rows into the
+database, the histories into the change log): everything a user or a script changes - a battery
+change, an edit, an override, a detection's state (the detector's own candidates included), a
+device's "do not monitor" switch, the supply detection, the notifier's state - and the settings
+file (`etc/battery.json`, written atomically and only when its content changes). A battery change
+is the addon's record and cannot be read back from the system; the readings that led to it are made
+as safe as the change by the same step.
+
+A failed write keeps the rows in RAM for the next try. The RAM queue is capped at 20,000 rows; beyond
+it the oldest rows are dropped and counted (`dropped` in the health).
+
+What reaches the queue at all is only what changed:
 
 - a **sample** row when the voltage moved by 0.01 V or more since the device's last row (through
   the flap filter below), its low-battery flag changed, or 24 hours passed;
 - a device's **current** row when one of its values changed or a sample was written. A report that
   repeats the values moves only the row's timestamps (`voltage_ts`, `last_report`), and a voltage
   the flap filter holds back is treated the same; those are kept in RAM (the pages show them at
-  once) and written at most every 6 hours and at stop - the system hands them back at the next
+  once) and written at most once a day and at stop - the system hands them back at the next
   start anyway;
 - an **event** for a low-battery, unreachable or boot transition.
 
@@ -58,42 +99,40 @@ is filtered: the current values, the change detection (it sees every report live
 warnings and the device's own status see every report as it comes. History recorded before is left
 as it is.
 
-SQLite rewrites whole 4 KiB pages: a sample of some 30 bytes costs a page in the WAL, and the
-samples of different devices lie on different pages. Every transaction also touches the
-`-shm` index and the file's metadata. A longer interval puts more rows on each page and costs
-fewer transactions.
-
 **The write interval** is the user's choice on the settings page (*Database* tab), the key
-`write_interval` (minutes) of `etc/battery.json`: 1, 5, 10, 30 (the default) or 60 minutes.
-`PUT api/v1/storage/interval {"minutes": 30}` sets it (an administrator's session) and takes
-effect at once (the queue is written first); `GET api/v1/storage` answers it as the health's
-`interval_minutes`. The daemon's `-flush` flag overrides it (`interval_fixed` in the health). At a
-power cut the voltage readings of at most one interval are lost; the system's current values come
-back at the next start.
+`write_interval` (minutes) of `etc/battery.json`: 1, 5, 10, 30 or 60 minutes, 3, 6 (the default)
+or 12 hours. `PUT api/v1/storage/interval {"minutes": 360}` sets it (an administrator's session)
+and takes effect at once (the queue is written first); `GET api/v1/storage` answers it as the
+health's `interval_minutes`, with `interval_choices` and `interval_default`. The daemon's `-flush`
+flag overrides it (`interval_fixed` in the health). A setting saved before 1.6.0 stays as it was.
+At a power cut the voltage readings of at most one interval are lost; the system's current values
+come back at the next start. The health also answers `pending` (rows in RAM), `delta_rows` and
+`delta_bytes` (the change log), `last_merge` and `merges` (the intakes of this run).
 
-Measured with the recorder test `TestWriteLoadMeasure` under `strace` (100 battery devices - 30
-HmIP thermostats every 3 minutes, 50 other HmIP devices every 20 minutes, 20 BidCos thermostats
-every 3 minutes, the voltage flipping by 0.1 V in 3 % of the reports - on a database grown to
-9.7 MB, 24 hours):
+**Measured** with the recorder test `TestWriteLoadMeasure` (bytes handed to `write`/`pwrite`, from
+`/proc/self/io`; 100 battery devices - 30 HmIP thermostats every 3 minutes, 50 other HmIP devices
+every 20 minutes, 20 BidCos thermostats every 3 minutes, the voltage flipping by 0.1 V in 3 % of
+the reports - on a database grown to 9.7 MB, 60 days after a day of warm-up; the database's WAL and
+its checkpoints, the change log, the `-shm`):
 
-| | transactions/h | written/h (WAL + checkpoint) |
+| | writes/h | written/h |
 | --- | --- | --- |
-| every report's current row, 10 minutes (up to 1.2.0) | 6 | 308 KB |
-| changed rows only, 10 minutes | 6 | 280 KB |
-| changed rows only, 30 minutes | 2 | 229 KB |
-| changed rows only, 60 minutes | 1 | 197 KB |
-| changed rows only and the flap filter, 30 minutes (the default) | 0.5 | 41 KB |
+| 1.5.10: rows into the database, 30 minutes | 2 | 52.6 KB |
+| 1.5.10 with a 6-hour interval | 0.17 | 38.3 KB |
+| 1.6.0: the change log, 6 hours (the default) | 0.17 | 4.3 KB |
+| 1.6.0: the change log, 30 minutes | 1.6 | 4.4 KB |
 
-With the flap filter the simulated day records 107 sample rows instead of 917, and 13 of the 48
-write intervals find anything to write.
+Of the 4.3 KB/h about 1 KB is the change log's appends and the rest the two intakes of the 60 days
+with their checkpoints. The interval decides how much a power cut loses, hardly the bytes. (Measured
+under `strace` before 1.3.0, 24 hours: 308 KB/h with every report's current row and a 10-minute
+interval.)
 
-Where the addon keeps its own copy for the firmware's backup (below), that copy is a full write of
-the file: with this 9.7 MB database 9.7 MB a day (about 400 KB/h) when renewed daily, 1.4 MB a day
-on average when weekly.
+Where the addon keeps its own copy for the firmware's backup (below), a renewed copy of the
+database is a full write of the file - 9.7 MB here; from 1.6.0 it is renewed only when the database
+changed, and the readings in between come with the change log's small copy.
 
-The WAL is checkpointed into the file by SQLite every 1,000 pages (about 4 MB of WAL: with
-`synchronous=NORMAL` the only `fsync`s, a few a day here); the WAL file keeps its size and is
-reused.
+The WAL is checkpointed into the file by SQLite every 1,000 pages and when the daemon stops; the WAL
+file keeps its size and is reused.
 
 ## The location
 
@@ -142,18 +181,26 @@ writes. So the backup takes a **snapshot** instead, in `/usr/local/addons/batter
 (ccu-addon-kit's `addonkit/backup`):
 
 - **openccu-lite from 1.3.0-beta.0:** the manifest's `backup` block names `bin/backup-snapshot` as
-  the hook. Before every backup the system runs it as the addon's user: a process of its own opens
-  the database at its configured location, writes `VACUUM INTO backup/battery.db.tmp` (one read
-  transaction, consistent while the daemon writes; the daemon's RAM batch of at most one write
-  interval is not in it), checks the copy with `PRAGMA integrity_check` and renames it into place. The tar takes
-  it, the system empties `backup/` afterwards. The Backup page can switch it off for this addon
+  the hook. Before every backup the system runs it as the addon's user: a process of its own asks
+  the daemon on the loopback (`POST http://127.0.0.1:8291/internal/persist`, outside the proxied
+  `/addons/battery/`, so lighttpd never forwards it) to append its RAM rows to the change log,
+  copies the change log to `backup/battery.db-delta` (a temporary file, fsync, rename), then writes
+  `VACUUM INTO backup/battery.db.tmp` (one read transaction, consistent while the daemon writes),
+  checks the copy with `PRAGMA integrity_check` and renames it into place. The log first: a log the
+  database takes in between is named in the copy's `meta.delta_applied` and skipped when it comes
+  back, so the pair is consistent either way. A daemon that does not answer only costs the RAM rows
+  (the hook's line says so). The database is not rewritten for the backup. The tar takes both
+  files, the system empties `backup/` afterwards. The Backup page can switch it off for this addon
   (`size_hint_mb` 20: on by default).
 - **Everywhere else** (a CCU3, OpenCCU, an older openccu-lite, or one whose stored manifest predates
-  the block - an addon installed on 1.2.x until it is updated): the daemon writes the same snapshot
-  itself, through the store with the batch written first, when there is none of its own or it is
-  older than a day (checked hourly), and keeps it there for the firmware's backup. Every such
-  snapshot is a full copy of the database on the user partition - the largest single write of the
-  addon on these systems - so the age is the user's choice: 1 day (the default) or 7, the key
+  the block - an addon installed on 1.2.x until it is updated): the daemon keeps the same pair
+  itself for the firmware's backup and renews, checked hourly, **only what changed**: the change
+  log's copy when the log changed and its copy is older than the copy age; the database's copy
+  (a full copy of the file, the largest single write of the addon on these systems) only when the
+  database itself changed - a battery change, an edit, a device row, the log taken in - and its
+  copy is that old, or the log's copy is renewed at the same time (so an intake in between leaves
+  no gap), or there is none of the addon's own. When nothing changed nothing is written, however
+  old the copy. The copy age is the user's choice: 1 day (the default) or 7, the key
   `backup_copy_days` of `etc/battery.json`, set on the settings page or with
   `PUT api/v1/storage/backup-copy {"days": 7}` (an administrator's session; refused with 409 where
   the system runs the hook).
@@ -166,7 +213,9 @@ writes. So the backup takes a **snapshot** instead, in `/usr/local/addons/batter
   backup then takes the live file as it lies; the hook exits 1 and the Backup page names it.
 - **After a restore** the snapshot is back in `backup/`, `var/` is not. `backup-restore` (and the
   daemon's start, where nothing runs it) copies it to the configured location unless the file there
-  is newer (its `-wal` counts), removing the old `-wal` and `-shm`; a stick that is not plugged in
+  is newer (its `-wal` and its change log count), removing the old `-wal` and `-shm`, and puts the
+  change log's copy beside it (a change log of the replaced database is removed); the start takes
+  the log in; a stick that is not plugged in
   gets it on the user partition, the setting follows, and the settings page shows a notice for two
   weeks. A marker in `var/` names the snapshot the system wrote last, so a restart during a backup
   never takes it for a restored one. On openccu-lite `backup/` is emptied afterwards; elsewhere it
@@ -183,8 +232,8 @@ CSRF header):
 
 1. validate the target; refuse a target that is the current location or already holds a
    `battery.db`;
-2. pause the writers - reports go on into the RAM queue - and write the pending rows into the
-   current file, so the copy holds everything;
+2. pause the writers - reports go on into the RAM queue - and take the change log and the rows in
+   RAM into the current file, so the copy holds everything;
 3. `VACUUM INTO <target>/battery.db.moving`: a consistent, compacted copy made by SQLite itself;
 4. verify the copy: `PRAGMA integrity_check` is `ok`, and every table's row count equals the
    source's;
@@ -192,9 +241,9 @@ CSRF header):
    atomically (temporary file, fsync, rename) - **the switch point**;
 6. close the old file, open the new one; if that fails, write the old setting back, remove the
    copy, reopen the old file, and report the error;
-7. remove the old file (and its `-wal`/`-shm`) when `keep_old` is false - only now, after the new
-   one is open;
-8. resume the writers; the queue lands in the new file.
+7. remove the old file (and its `-wal`/`-shm`/`-delta`) when `keep_old` is false - only now, after
+   the new one is open;
+8. resume the writers; the queue lands in the new file's change log.
 
 Any failure before step 5 leaves everything exactly as it was (the temporary copy is removed).
 `POST api/v1/storage/check` runs step 1 alone, for the page's *Check* button. The page asks before

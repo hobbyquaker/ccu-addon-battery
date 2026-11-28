@@ -1,8 +1,11 @@
 // Package store is the addon's SQLite store (modernc.org/sqlite, pure Go): devices, their
 // current values, downsampled voltage samples, evidence events and - from P1 - the battery
-// changes. Writes are batched in RAM and flushed at an interval and at stop, to spare an SD card;
-// a flush that fails keeps the batch and the store reports itself degraded, never silently
-// starting over elsewhere. Where the file lives is the user's choice (storage.go).
+// changes. Reports are held in RAM and written at an interval and at stop, to spare an SD card:
+// the device rows into the database, only where they changed, and the histories (samples,
+// events, current rows) as new lines of an append-only change log that the database takes in
+// rarely (delta.go). A write that fails keeps the rows in RAM and the store reports itself
+// degraded, never silently starting over elsewhere. Where the file lives is the user's choice
+// (storage.go).
 package store
 
 import (
@@ -34,19 +37,32 @@ const FileName = "battery.db"
 
 // Store is the open store, or one that waits for its location.
 type Store struct {
-	cfg    Config
-	logf   func(string, ...any)
-	mu     sync.Mutex
-	db     *sql.DB
-	path   string
-	loc    Location
-	err    error // why the store is not available or the last flush failed
-	queue  []op
-	drop   int64 // rows dropped from the queue because it was full
-	paused bool
-	last   time.Time
-	flushN int64
-	maxQ   int
+	cfg  Config
+	logf func(string, ...any)
+	mu   sync.Mutex
+	db   *sql.DB
+	path string
+	loc  Location
+	err  error // why the store is not available or the last flush failed
+	// queue holds the device rows to write (devices, slots, retirements); a row of the same
+	// device and kind replaces the one waiting (qidx), so the write takes only the last
+	queue []qent
+	qidx  map[string]int
+	qdead int
+	// hist holds the history rows not in the database yet: hist[:appended] are in the change
+	// log, the rest only in RAM; curRAM finds a device's current row among the latter
+	hist     []rec
+	appended int
+	curRAM   map[string]int
+	delta    deltaState
+	drop     int64 // rows dropped from RAM because they could not be written for too long
+	paused   bool
+	last     time.Time
+	flushN   int64
+	// lastMerge and merges: when and how often the database took the change log in
+	lastMerge time.Time
+	merges    int64
+	maxQ      int
 	// every is the write interval (the user's setting, IntervalDefault without one); fixed
 	// overrides it (the -flush flag); reset tells Run that it changed
 	every time.Duration
@@ -54,13 +70,14 @@ type Store struct {
 	reset chan struct{}
 }
 
-// The write interval: how long reports wait in RAM before they are written in one transaction.
-// A longer one costs fewer writes on the SD card - each transaction rewrites whole 4 KiB pages
-// for a few rows - and loses more of the voltage readings at a power cut (the system's values
-// come back at the next start; changes, edits and settings are written at once either way).
+// The write interval: how long reports wait in RAM before they are written - the new rows
+// appended to the change log, the device rows that changed into the database. A longer one costs
+// fewer writes on the SD card and loses more of the voltage readings at a power cut (the system's
+// values come back at the next start; changes, edits and settings are written at once either
+// way). Six hours by default.
 var (
-	IntervalChoices = []int{1, 5, 10, 30, 60} // minutes
-	IntervalDefault = 30 * time.Minute
+	IntervalChoices = []int{1, 5, 10, 30, 60, 180, 360, 720} // minutes
+	IntervalDefault = 6 * time.Hour
 )
 
 // ValidInterval says whether minutes is one of IntervalChoices.
@@ -75,6 +92,14 @@ func ValidInterval(minutes int) bool {
 
 type op func(tx *sql.Tx) error
 
+// qent is one queued device row: key names the device and the kind ("" for none), dead marks
+// one a later row of the same key replaced.
+type qent struct {
+	key  string
+	op   op
+	dead bool
+}
+
 // Config says where the addon keeps things.
 type Config struct {
 	// AddonDir is /usr/local/addons/battery: etc/battery.json holds the settings, var/ the
@@ -87,6 +112,12 @@ type Config struct {
 	Log func(string, ...any)
 	// Mounts lists the external media; DefaultMounts when nil.
 	Mounts func() []Mount
+	// MergeAge and MergeBytes say when the change log is taken into the database: when its
+	// first rows are that old or it is that long (MergeAgeDefault, MergeBytesDefault).
+	MergeAge   time.Duration
+	MergeBytes int64
+	// Now is the clock of the change log's age (time.Now when nil; a test's own).
+	Now func() time.Time
 }
 
 // Open reads the settings, resolves the location and opens the file there. A location that is
@@ -103,7 +134,16 @@ func Open(cfg Config) (*Store, error) {
 	if cfg.Mounts == nil {
 		cfg.Mounts = DefaultMounts
 	}
-	s := &Store{cfg: cfg, logf: cfg.Log, maxQ: cfg.MaxQueue, reset: make(chan struct{}, 1)}
+	if cfg.MergeAge <= 0 {
+		cfg.MergeAge = MergeAgeDefault
+	}
+	if cfg.MergeBytes <= 0 {
+		cfg.MergeBytes = MergeBytesDefault
+	}
+	if cfg.Now == nil {
+		cfg.Now = time.Now
+	}
+	s := &Store{cfg: cfg, logf: cfg.Log, maxQ: cfg.MaxQueue, reset: make(chan struct{}, 1), qidx: map[string]int{}, curRAM: map[string]int{}}
 	loc, err := LoadLocation(cfg.settingsPath())
 	if err != nil {
 		return nil, err
@@ -144,10 +184,17 @@ func (s *Store) Retry() bool {
 		s.logf("store: cannot open %s: %v", path, err)
 		return false
 	}
-	s.db, s.path, s.err = db, path, nil
+	// a change log the last run left (a stop, a power cut) goes into the database first
+	if err := s.replayLocked(db, path); err != nil {
+		db.Close()
+		s.err = fmt.Errorf("%s: %w", path, err)
+		s.logf("store: cannot take the change log into %s: %v", path, err)
+		return false
+	}
+	s.db, s.path, s.err, s.delta = db, path, nil, deltaState{}
 	s.logf("store: open %s (%s)", path, s.loc)
-	if len(s.queue) > 0 {
-		s.flushLocked()
+	if s.pendingLocked() > 0 {
+		s.persistLocked()
 	}
 	return true
 }
@@ -156,7 +203,7 @@ func openFile(path string) (*sql.DB, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
 		return nil, err
 	}
-	db, err := sql.Open("sqlite", path+"?_time_format=sqlite&_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=foreign_keys(ON)")
+	db, err := sql.Open("sqlite", path+"?_time_format=sqlite&_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=synchronous(FULL)&_pragma=foreign_keys(ON)")
 	if err != nil {
 		return nil, err
 	}
@@ -196,17 +243,30 @@ func migrate(db *sql.DB) error {
 	return nil
 }
 
-// Close flushes and closes.
+// Close writes what waits - the device rows into the database, the histories into the change
+// log, which the next start takes in - and closes.
 func (s *Store) Close() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.db == nil {
 		return s.err
 	}
-	s.flushLocked()
+	if err := s.flushSQLLocked(); err == nil {
+		if err := s.appendLocked(); err != nil {
+			s.fail(err)
+		}
+	}
 	err := s.db.Close()
 	s.db = nil
 	return err
+}
+
+// Pending counts the rows only in RAM: device rows for the database, history rows for the change
+// log.
+func (s *Store) Pending() (devices, histories int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.queue) - s.qdead, len(s.hist) - s.appended
 }
 
 // Available says whether the file is open and the last flush succeeded.
@@ -218,32 +278,48 @@ func (s *Store) Available() bool {
 
 // Health is what the API shows.
 type Health struct {
-	State     string     `json:"state"` // ok | degraded | unavailable
-	Error     string     `json:"error,omitempty"`
-	Path      string     `json:"path"`
-	Location  Location   `json:"location"`
-	Pending   int        `json:"pending"`
-	Dropped   int64      `json:"dropped"`
-	LastFlush *time.Time `json:"last_flush,omitempty"`
-	Flushes   int64      `json:"flushes"`
+	State    string   `json:"state"` // ok | degraded | unavailable
+	Error    string   `json:"error,omitempty"`
+	Path     string   `json:"path"`
+	Location Location `json:"location"`
+	// Pending counts the rows only in RAM; Delta the rows in the change log (DeltaBytes long)
+	// that the database has not taken in yet.
+	Pending    int        `json:"pending"`
+	Delta      int        `json:"delta_rows"`
+	DeltaBytes int64      `json:"delta_bytes"`
+	Dropped    int64      `json:"dropped"`
+	LastFlush  *time.Time `json:"last_flush,omitempty"`
+	Flushes    int64      `json:"flushes"`
+	// LastMerge is when the database last took the change log in, Merges how often in this run.
+	LastMerge *time.Time `json:"last_merge,omitempty"`
+	Merges    int64      `json:"merges"`
 	// Interval is the write interval in minutes; Fixed says the daemon's -flush flag sets it
 	// and the setting has no effect.
-	Interval  int   `json:"interval_minutes"`
-	Fixed     bool  `json:"interval_fixed,omitempty"`
-	SizeBytes int64 `json:"size_bytes"`
-	InBackup  bool  `json:"in_backup"`
+	Interval int  `json:"interval_minutes"`
+	Fixed    bool `json:"interval_fixed,omitempty"`
+	// IntervalChoices and IntervalDefault are the setting's choices and default, in minutes.
+	IntervalChoices []int `json:"interval_choices"`
+	IntervalDefault int   `json:"interval_default"`
+	SizeBytes       int64 `json:"size_bytes"`
+	InBackup        bool  `json:"in_backup"`
 }
 
 // Health answers the store's state.
 func (s *Store) Health() Health {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	h := Health{State: "ok", Path: s.path, Location: s.loc, Pending: len(s.queue), Dropped: s.drop, Flushes: s.flushN, InBackup: s.loc.InBackup(),
-		Interval: int(s.intervalLocked() / time.Minute), Fixed: s.fixed > 0}
+	h := Health{State: "ok", Path: s.path, Location: s.loc, Pending: s.pendingLocked(), Delta: s.appended, DeltaBytes: s.delta.size, Dropped: s.drop,
+		Flushes: s.flushN, InBackup: s.loc.InBackup(), Interval: int(s.intervalLocked() / time.Minute), Fixed: s.fixed > 0,
+		IntervalChoices: IntervalChoices, IntervalDefault: int(IntervalDefault / time.Minute)}
 	if !s.last.IsZero() {
 		last := s.last
 		h.LastFlush = &last
 	}
+	if !s.lastMerge.IsZero() {
+		lm := s.lastMerge
+		h.LastMerge = &lm
+	}
+	h.Merges = s.merges
 	if s.db == nil {
 		h.State = "unavailable"
 	} else if s.err != nil {
@@ -260,46 +336,208 @@ func (s *Store) Health() Health {
 	return h
 }
 
-// enqueue adds one write to the batch.
-func (s *Store) enqueue(o op) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if len(s.queue) >= s.maxQ {
-		s.queue = s.queue[1:]
-		s.drop++
-	}
-	s.queue = append(s.queue, o)
+// pendingLocked counts the rows only in RAM.
+func (s *Store) pendingLocked() int {
+	return len(s.queue) - s.qdead + len(s.hist) - s.appended
 }
 
-// Flush writes the batch. An error leaves the batch in place for the next try and marks the
-// store degraded.
+// enqueue adds one device row to the batch; a row with the key of one waiting replaces it.
+func (s *Store) enqueue(key string, o op) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if key != "" {
+		if i, ok := s.qidx[key]; ok && !s.queue[i].dead {
+			s.queue[i].dead = true
+			s.qdead++
+		}
+	}
+	if len(s.queue)-s.qdead >= s.maxQ {
+		for i := range s.queue {
+			if !s.queue[i].dead {
+				s.queue[i].dead = true
+				s.qdead++
+				s.drop++
+				break
+			}
+		}
+	}
+	if s.qdead > 64 && s.qdead > len(s.queue)/2 {
+		live := s.queue[:0]
+		for _, e := range s.queue {
+			if !e.dead {
+				live = append(live, e)
+			}
+		}
+		s.queue, s.qdead = live, 0
+		s.qidx = map[string]int{}
+		for i, e := range s.queue {
+			if e.key != "" {
+				s.qidx[e.key] = i
+			}
+		}
+	}
+	s.queue = append(s.queue, qent{key: key, op: o})
+	if key != "" {
+		s.qidx[key] = len(s.queue) - 1
+	}
+}
+
+// Flush takes everything into the database: the device rows, the change log and the history
+// rows in RAM, in one transaction, and removes the log. The store does it when the log is due, at
+// a start, before a backup's copy, a move, an export, an import and a detection run; tests call
+// it to read what they wrote with SQL. An error leaves everything in place for the next try and
+// marks the store degraded.
 func (s *Store) Flush() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.flushLocked()
+	return s.mergeLocked()
 }
 
-func (s *Store) flushLocked() error {
+// WriteDevices writes the device rows that wait (devices, slots, retirements) into the database
+// now, without the histories: the recorder calls it after a learn, which is rare and changes the
+// rows the statistics and the API read with SQL. Nothing waiting, nothing written.
+func (s *Store) WriteDevices() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	if s.paused {
 		return nil
 	}
 	if s.db == nil {
-		return s.err
+		return s.unavailable()
 	}
-	if len(s.queue) == 0 {
+	return s.flushSQLLocked()
+}
+
+// Persist is the write interval's write: the device rows that changed into the database, the new
+// history rows appended to the change log, and the log into the database when it is due
+// (Config.MergeAge, Config.MergeBytes, or an append that left it in doubt).
+func (s *Store) Persist() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.persistLocked()
+}
+
+func (s *Store) persistLocked() error {
+	if s.paused {
 		return nil
 	}
-	// an unlinked file (a stick pulled, a user who deleted it) still takes writes through the
-	// open handle; nothing of that would ever be read again, so the path is checked first
+	if s.db == nil {
+		return s.unavailable()
+	}
+	due := s.delta.broken || s.delta.size >= s.cfg.MergeBytes ||
+		s.delta.since > 0 && s.cfg.Now().UnixMilli()-s.delta.since >= s.cfg.MergeAge.Milliseconds()
+	if due {
+		return s.mergeLocked()
+	}
+	if s.pendingLocked() == 0 {
+		return nil
+	}
+	if err := s.checkPathLocked(); err != nil {
+		return err
+	}
+	if err := s.flushSQLLocked(); err != nil {
+		return err
+	}
+	if err := s.appendLocked(); err != nil {
+		return s.fail(err)
+	}
+	s.done()
+	if s.delta.size >= s.cfg.MergeBytes {
+		return s.mergeLocked()
+	}
+	return nil
+}
+
+// unavailable is the error of a write while there is no open file: why, or ErrUnavailable.
+func (s *Store) unavailable() error {
+	if s.err != nil {
+		return s.err
+	}
+	return ErrUnavailable
+}
+
+func (s *Store) done() {
+	s.err = nil
+	s.last = time.Now()
+	s.flushN++
+}
+
+// checkPathLocked: an unlinked file (a stick pulled, a user who deleted it) still takes writes
+// through the open handle; nothing of that would ever be read again, so the path is checked first.
+func (s *Store) checkPathLocked() error {
 	if _, err := os.Stat(s.path); err != nil {
 		return s.fail(err)
+	}
+	return nil
+}
+
+// flushSQLLocked writes the queued device rows in one transaction.
+func (s *Store) flushSQLLocked() error {
+	if len(s.queue) == s.qdead {
+		s.queue, s.qdead, s.qidx = nil, 0, map[string]int{}
+		return nil
+	}
+	if err := s.checkPathLocked(); err != nil {
+		return err
 	}
 	tx, err := s.db.Begin()
 	if err != nil {
 		return s.fail(err)
 	}
-	for _, o := range s.queue {
-		if err := o(tx); err != nil {
+	if err := s.queueOps(tx); err != nil {
+		tx.Rollback()
+		return s.fail(err)
+	}
+	if err := tx.Commit(); err != nil {
+		return s.fail(err)
+	}
+	s.queue, s.qdead, s.qidx = nil, 0, map[string]int{}
+	return nil
+}
+
+func (s *Store) queueOps(tx *sql.Tx) error {
+	for _, e := range s.queue {
+		if e.dead {
+			continue
+		}
+		if err := e.op(tx); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// mergeLocked takes the device rows, the change log and the history rows in RAM into the
+// database in one transaction that also records the log's id, then removes the log.
+func (s *Store) mergeLocked() error {
+	if s.paused {
+		return nil
+	}
+	if s.db == nil {
+		return s.unavailable()
+	}
+	if s.pendingLocked() == 0 && s.delta.id == "" {
+		return nil
+	}
+	if err := s.checkPathLocked(); err != nil {
+		return err
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return s.fail(err)
+	}
+	if err := s.queueOps(tx); err != nil {
+		tx.Rollback()
+		return s.fail(err)
+	}
+	for _, r := range s.hist {
+		if err := r.apply(tx); err != nil {
+			tx.Rollback()
+			return s.fail(err)
+		}
+	}
+	if s.delta.id != "" {
+		if _, err := tx.Exec(`INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`, metaDeltaApplied, s.delta.id); err != nil {
 			tx.Rollback()
 			return s.fail(err)
 		}
@@ -307,16 +545,26 @@ func (s *Store) flushLocked() error {
 	if err := tx.Commit(); err != nil {
 		return s.fail(err)
 	}
-	s.queue = nil
-	s.err = nil
-	s.last = time.Now()
-	s.flushN++
+	s.queue, s.qdead, s.qidx = nil, 0, map[string]int{}
+	s.hist, s.appended, s.curRAM = nil, 0, map[string]int{}
+	if s.delta.id != "" {
+		dpath := DeltaPath(s.path)
+		if err := os.Remove(dpath); err != nil && !errors.Is(err, os.ErrNotExist) {
+			// taken in all the same (meta names it): the next append starts the file anew
+			s.logf("store: removing the change log %s: %v", dpath, err)
+		}
+		syncDir(filepath.Dir(dpath))
+	}
+	s.delta = deltaState{}
+	s.done()
+	s.lastMerge = s.last
+	s.merges++
 	return nil
 }
 
 func (s *Store) fail(err error) error {
 	if s.err == nil || s.err.Error() != err.Error() {
-		s.logf("store: flush failed, %d rows kept in RAM: %v", len(s.queue), err)
+		s.logf("store: write failed, %d rows kept in RAM: %v", s.pendingLocked(), err)
 	}
 	s.err = err
 	// the file may be gone (a stick pulled): the next flush says so again, the handle stays
@@ -341,14 +589,14 @@ func (s *Store) Run(ctx context.Context, fixed time.Duration) {
 	for {
 		select {
 		case <-ctx.Done():
-			s.Flush()
+			s.Persist()
 			return
 		case <-t.C:
-			s.Flush()
+			s.Persist()
 		case <-s.reset:
 			// the new interval counts from now; what waits is written first, so a shorter
 			// interval never leaves rows older than it in RAM
-			s.Flush()
+			s.Persist()
 			s.mu.Lock()
 			every = s.intervalLocked()
 			s.mu.Unlock()
@@ -476,7 +724,7 @@ type Event struct {
 
 // UpsertDevice queues a device row; an existing row keeps its first_seen and override.
 func (s *Store) UpsertDevice(d Device) {
-	s.enqueue(func(tx *sql.Tx) error {
+	s.enqueue("d/"+d.Interface+"/"+d.Address, func(tx *sql.Tx) error {
 		_, err := tx.Exec(`INSERT INTO devices (interface, address, model, firmware, power, voltage_dp, lowbat_dp, first_seen, last_seen, retired_at)
 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)
 ON CONFLICT (interface, address) DO UPDATE SET model = excluded.model, firmware = excluded.firmware, power = excluded.power,
@@ -488,7 +736,7 @@ ON CONFLICT (interface, address) DO UPDATE SET model = excluded.model, firmware 
 
 // RetireDevice queues the retirement of a device that left the system.
 func (s *Store) RetireDevice(iface, address string, at int64) {
-	s.enqueue(func(tx *sql.Tx) error {
+	s.enqueue("", func(tx *sql.Tx) error {
 		_, err := tx.Exec(`UPDATE devices SET retired_at = ? WHERE interface = ? AND address = ? AND retired_at IS NULL`, at, iface, address)
 		return err
 	})
@@ -505,7 +753,7 @@ type Slot struct {
 
 // PutSlots queues the slots of a device, replacing what was there.
 func (s *Store) PutSlots(iface, address string, slots []Slot) {
-	s.enqueue(func(tx *sql.Tx) error {
+	s.enqueue("s/"+iface+"/"+address, func(tx *sql.Tx) error {
 		if _, err := tx.Exec(`DELETE FROM slots WHERE interface = ? AND address = ?`, iface, address); err != nil {
 			return err
 		}
@@ -523,35 +771,14 @@ func (s *Store) PutSlots(iface, address string, slots []Slot) {
 	})
 }
 
-// PutCurrent queues the current row of a device.
-func (s *Store) PutCurrent(c Current) {
-	s.enqueue(func(tx *sql.Tx) error {
-		_, err := tx.Exec(`INSERT INTO current (interface, address, voltage, voltage_ts, voltage_status, low_bat, low_bat_since, unreach, unreach_since, booted, last_report)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-ON CONFLICT (interface, address) DO UPDATE SET voltage = excluded.voltage, voltage_ts = excluded.voltage_ts, voltage_status = excluded.voltage_status,
-  low_bat = excluded.low_bat, low_bat_since = excluded.low_bat_since, unreach = excluded.unreach, unreach_since = excluded.unreach_since,
-  booted = excluded.booted, last_report = excluded.last_report`,
-			c.Interface, c.Address, c.Voltage, nz(c.VoltageTS), c.VoltageStatus, boolInt(c.LowBat), nz(c.LowBatSince), boolInt(c.Unreach), nz(c.UnreachSince), boolInt(c.Booted), nz(c.LastReport))
-		return err
-	})
-}
+// PutCurrent queues the current row of a device; one still waiting in RAM is replaced.
+func (s *Store) PutCurrent(c Current) { s.addRec(rec{kind: 'c', c: c}) }
 
 // AddSample queues a sample row; a second row at the same millisecond replaces the first.
-func (s *Store) AddSample(r Sample) {
-	s.enqueue(func(tx *sql.Tx) error {
-		_, err := tx.Exec(`INSERT OR REPLACE INTO samples (interface, address, ts, voltage, low_bat, source) VALUES (?, ?, ?, ?, ?, ?)`,
-			r.Interface, r.Address, r.TS, r.Voltage, boolInt(r.LowBat), r.Source)
-		return err
-	})
-}
+func (s *Store) AddSample(r Sample) { s.addRec(rec{kind: 's', s: r}) }
 
 // AddEvent queues an evidence event.
-func (s *Store) AddEvent(e Event) {
-	s.enqueue(func(tx *sql.Tx) error {
-		_, err := tx.Exec(`INSERT INTO events (interface, address, ts, key, value) VALUES (?, ?, ?, ?, ?)`, e.Interface, e.Address, e.TS, e.Key, e.Value)
-		return err
-	})
-}
+func (s *Store) AddEvent(e Event) { s.addRec(rec{kind: 'e', e: e}) }
 
 func nz(v int64) any {
 	if v == 0 {
@@ -586,7 +813,10 @@ func (s *Store) reader() (*sql.DB, error) {
 var ErrBusy = errors.New("the database is being moved; try again in a moment")
 
 // Write runs fn in a transaction now, not in the batch: what the user or a script changes is on
-// disk when the answer goes out. The batch is flushed first, so fn sees every queued row.
+// disk when the answer goes out (synchronous=FULL). What waits in RAM is written first - the
+// device rows into the database, so fn sees them, the histories into the change log, so the
+// readings that led to a battery change are as safe as the change. fn does not see the change
+// log's rows in SQL; a caller that reads histories with SQL calls Flush first.
 func (s *Store) Write(ctx context.Context, fn func(tx *sql.Tx) error) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -596,7 +826,7 @@ func (s *Store) Write(ctx context.Context, fn func(tx *sql.Tx) error) error {
 	if s.paused {
 		return ErrBusy
 	}
-	if err := s.flushLocked(); err != nil {
+	if err := s.persistLocked(); err != nil {
 		return err
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -610,10 +840,12 @@ func (s *Store) Write(ctx context.Context, fn func(tx *sql.Tx) error) error {
 	return tx.Commit()
 }
 
-// Snapshot runs fn on the open database after writing the batch, with the writers held for its
-// duration (a VACUUM INTO of the daemon's own: the copy then holds every row reported so far).
-// ErrUnavailable while there is no file, ErrBusy while it is being moved.
-func (s *Store) Snapshot(ctx context.Context, fn func(db *sql.DB) error) error {
+// Snapshot runs fn on the open database and the file's path with the writers held, after writing
+// what waits in RAM (Persist): the database and its change log (DeltaPath) then hold every row
+// reported so far, and neither changes while fn copies them. The change log is not taken in: that
+// would cost the writes it saves. ErrUnavailable while there is no file, ErrBusy while it is
+// being moved.
+func (s *Store) Snapshot(ctx context.Context, fn func(db *sql.DB, path string) error) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.db == nil {
@@ -622,10 +854,10 @@ func (s *Store) Snapshot(ctx context.Context, fn func(db *sql.DB) error) error {
 	if s.paused {
 		return ErrBusy
 	}
-	if err := s.flushLocked(); err != nil {
+	if err := s.persistLocked(); err != nil {
 		return err
 	}
-	return fn(s.db)
+	return fn(s.db, s.path)
 }
 
 // DB is the open database for reads, ErrUnavailable while there is none.
@@ -767,7 +999,28 @@ func (s *Store) Currents(ctx context.Context) ([]Current, error) {
 		c.LowBat, c.Unreach, c.Booted = nullBool(lb), nullBool(ur), nullBool(bt)
 		out = append(out, c)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	// the current rows not in the database yet win, the newest of a device last
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	at := map[string]int{}
+	for i, c := range out {
+		at[c.Interface+"."+c.Address] = i
+	}
+	for _, r := range s.hist {
+		if r.kind != 'c' {
+			continue
+		}
+		if i, ok := at[r.device()]; ok {
+			out[i] = r.c
+			continue
+		}
+		at[r.device()] = len(out)
+		out = append(out, r.c)
+	}
+	return out, nil
 }
 
 func nullBool(n sql.NullInt64) *bool {
@@ -789,17 +1042,27 @@ func (s *Store) LastSample(ctx context.Context, iface, address string) (*Sample,
 	var lb sql.NullInt64
 	err = db.QueryRowContext(ctx, `SELECT interface, address, ts, voltage, low_bat, source FROM samples WHERE interface = ? AND address = ? ORDER BY ts DESC LIMIT 1`, iface, address).
 		Scan(&r.Interface, &r.Address, &r.TS, &v, &lb, &r.Source)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, nil
-	}
-	if err != nil {
+	var out *Sample
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+	case err != nil:
 		return nil, err
+	default:
+		if v.Valid {
+			r.Voltage = &v.Float64
+		}
+		r.LowBat = nullBool(lb)
+		out = &r
 	}
-	if v.Valid {
-		r.Voltage = &v.Float64
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, p := range s.recSamplesLocked(iface, address, 0, 1<<62-1) {
+		if out == nil || p.TS >= out.TS {
+			p := p
+			out = &p
+		}
 	}
-	r.LowBat = nullBool(lb)
-	return &r, nil
+	return out, nil
 }
 
 // Samples reads the samples of a device in a span, oldest first.
@@ -830,10 +1093,17 @@ func (s *Store) Samples(ctx context.Context, iface, address string, from, to int
 		r.LowBat = nullBool(lb)
 		out = append(out, r)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	s.mu.Lock()
+	pending := s.recSamplesLocked(iface, address, from, to)
+	s.mu.Unlock()
+	return mergeSamples(out, pending), nil
 }
 
-// Counts answers the row count of every table (for the API and for a move's check).
+// Counts answers the row count of every table in the database (for the API and for a move's
+// check); rows still in RAM or in the change log are not counted.
 func (s *Store) Counts(ctx context.Context) (map[string]int64, error) {
 	db, err := s.reader()
 	if err != nil {

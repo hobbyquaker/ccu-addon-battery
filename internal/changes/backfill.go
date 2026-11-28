@@ -245,6 +245,11 @@ func (s *Service) ImportSamples(ctx context.Context, in []SampleInput, dry bool)
 	if err != nil {
 		return res, err
 	}
+	// the live rows of the change log and of RAM go into the database first: the import compares
+	// with the last row there and never replaces one
+	if err := s.o.Store.Flush(); err != nil {
+		return res, err
+	}
 	ifaceOf := map[string][]string{}
 	rows, err := db.QueryContext(ctx, `SELECT interface, address FROM devices WHERE `+ifaces.SQL("interface"))
 	if err != nil {
@@ -395,6 +400,10 @@ func (s *Service) Detect(ctx context.Context, address string, from, to int64, dr
 	res := DetectResult{DryRun: dry, Found: []Found{}}
 	db, err := s.o.Store.DB()
 	if err != nil {
+		return res, err
+	}
+	// the readings of the change log and of RAM go into the database first, so the span is whole
+	if err := s.o.Store.Flush(); err != nil {
 		return res, err
 	}
 	if to <= 0 {

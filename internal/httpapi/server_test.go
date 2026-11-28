@@ -215,7 +215,7 @@ func TestStorageBackupCopy(t *testing.T) {
 
 func TestStorageInterval(t *testing.T) {
 	h, st, _, addon := server(t)
-	if w := call(h, "GET", "/addons/battery/api/v1/storage", user, ""); !strings.Contains(w.Body.String(), `"interval_minutes":30`) {
+	if w := call(h, "GET", "/addons/battery/api/v1/storage", user, ""); !strings.Contains(w.Body.String(), `"interval_minutes":360`) {
 		t.Fatalf("the default interval: %s", w.Body)
 	}
 	if w := call(h, "PUT", "/addons/battery/api/v1/storage/interval", user, `{"minutes":60}`, addonkit.HeaderRequest, "1"); w.Code != 403 || !strings.Contains(w.Body.String(), "administrator") {

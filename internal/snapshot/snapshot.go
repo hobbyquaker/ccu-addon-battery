@@ -11,6 +11,13 @@
 // While a snapshot covers the database, var/ (the default location) is tagged .nobackup: the
 // backup then holds the consistent copy and not also the live file, which may be torn while the
 // daemon writes. A failed snapshot removes the tag again (ccu-addon-kit's addonkit/backup).
+//
+// The readings of the last weeks are in the store's change log beside the database, not in it
+// (store/delta.go). A snapshot is therefore two files: a copy of the change log, made first, and
+// the database's copy. A change log the database took in between is named in the copy's meta and
+// skipped when it comes back, so the pair is consistent either way; the rows of a log cut off by
+// the copy are dropped at their tail like a power cut's. The database is not rewritten for the
+// snapshot - taking the log in would cost the very writes the log saves.
 package snapshot
 
 import (
@@ -19,6 +26,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"sync"
@@ -40,11 +48,76 @@ func settingsPath(addonDir string) string { return filepath.Join(addonDir, "etc"
 
 func noticePath(addonDir string) string { return filepath.Join(addonDir, "var", "restore-notice.json") }
 
+// stagedDelta is the change log's copy in the staging.
+func stagedDelta(addonDir string) string {
+	return filepath.Join(addonDir, Staging, store.FileName+store.DeltaSuffix)
+}
+
+// copyDelta copies the change log at live into the staging (a temporary file, fsync, rename), or
+// removes the staging's copy when there is no log.
+func copyDelta(live, staged string) error {
+	in, err := os.Open(live)
+	if errors.Is(err, os.ErrNotExist) {
+		if err := os.Remove(staged); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	if err := os.MkdirAll(filepath.Dir(staged), 0o750); err != nil {
+		return err
+	}
+	tmp := staged + ".tmp"
+	out, err := os.OpenFile(tmp, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o640)
+	if err != nil {
+		return err
+	}
+	_, err = io.Copy(out, in)
+	if err == nil {
+		err = out.Sync()
+	}
+	if cerr := out.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil {
+		err = os.Rename(tmp, staged)
+	}
+	if err != nil {
+		os.Remove(tmp)
+	}
+	return err
+}
+
+// clear empties the staging: the snapshot and the change log's copy.
+func clear(addonDir string) error {
+	os.Remove(stagedDelta(addonDir) + ".tmp")
+	if err := os.Remove(stagedDelta(addonDir)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return For(addonDir).Clear()
+}
+
+// mtime is a file's modification time, the zero time when it is missing.
+func mtime(path string) time.Time {
+	if st, err := os.Stat(path); err == nil {
+		return st.ModTime()
+	}
+	return time.Time{}
+}
+
+// Persist asks the running daemon to write its RAM rows into the change log first, so the
+// snapshot holds every reading so far; an error when no daemon answered.
+type Persist func(ctx context.Context) error
+
 // Hook is the manifest's hook (bin/backup-snapshot): a snapshot of the database at its configured
-// location, made by a process of its own while the daemon runs. The rows of the daemon's RAM batch
-// (at most its write interval, 30 minutes by default) are not in it. A database that does not exist yet is
-// nothing to copy: no snapshot, no error.
-func Hook(ctx context.Context, addonDir string, mounts func() []store.Mount) (string, error) {
+// location and of its change log, made by a process of its own while the daemon runs. persist
+// asks the daemon to append its RAM rows to the change log first (nil, or a daemon that does not
+// answer: the snapshot lacks those rows, at most one write interval). A database that does not
+// exist yet is nothing to copy: no snapshot, no error.
+func Hook(ctx context.Context, addonDir string, mounts func() []store.Mount, persist Persist) (string, error) {
 	s := For(addonDir)
 	loc, err := store.LoadLocation(settingsPath(addonDir))
 	if err != nil {
@@ -58,6 +131,17 @@ func Hook(ctx context.Context, addonDir string, mounts func() []store.Mount) (st
 	}
 	if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
 		return "no database yet at " + path + ", nothing to copy", nil
+	}
+	note := ""
+	if persist != nil {
+		if err := persist(ctx); err != nil {
+			note = fmt.Sprintf(" (the daemon did not write its RAM rows first: %v)", err)
+		}
+	}
+	// the change log first: one the database takes in meanwhile is named in the copy's meta
+	if err := copyDelta(store.DeltaPath(path), stagedDelta(addonDir)); err != nil {
+		s.Untag()
+		return "", fmt.Errorf("copying the change log: %w", err)
 	}
 	db, err := sql.Open("sqlite", path+"?_pragma=busy_timeout(30000)")
 	if err != nil {
@@ -74,7 +158,10 @@ func Hook(ctx context.Context, addonDir string, mounts func() []store.Mount) (st
 	if st != nil {
 		size = st.Size()
 	}
-	return fmt.Sprintf("snapshot of %s written (%d bytes)", path, size), nil
+	if st, err := os.Stat(stagedDelta(addonDir)); err == nil {
+		return fmt.Sprintf("snapshot of %s written (%d bytes, change log %d bytes)%s", path, size, st.Size(), note), nil
+	}
+	return fmt.Sprintf("snapshot of %s written (%d bytes)%s", path, size, note), nil
 }
 
 // Notice says that a restore found the stick of the database missing and put the database on the
@@ -113,12 +200,26 @@ func Restore(addonDir string, mounts func() []store.Mount, program bool, logf fu
 	} else if err != nil {
 		return backup.Nothing, err
 	}
-	res, err := s.Restore(live)
-	if err != nil {
+	// the live change log counts for the age as the database's -wal does (the kit knows the
+	// database alone): rows appended after the snapshot was made mean the live data is newer
+	var res backup.Result
+	if _, _, own := s.Own(); !own && !fallback && mtime(store.DeltaPath(live)).After(mtime(s.Path())) {
+		res = backup.Kept
+	} else if res, err = s.Restore(live); err != nil {
 		return res, err
 	}
 	switch res {
 	case backup.Restored:
+		// the change log that belongs to the snapshot goes with it; one that belonged to the
+		// replaced database goes
+		if err := os.Remove(store.DeltaPath(live)); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return res, err
+		}
+		if _, err := os.Stat(stagedDelta(addonDir)); err == nil {
+			if err := copyDelta(stagedDelta(addonDir), store.DeltaPath(live)); err != nil {
+				return res, fmt.Errorf("restoring the change log: %w", err)
+			}
+		}
 		logf("battery: backup: the database was restored from the system backup into %s", live)
 		if fallback {
 			label := loc.Stick()
@@ -133,7 +234,7 @@ func Restore(addonDir string, mounts func() []store.Mount, program bool, logf fu
 		logf("battery: backup: the database at %s is newer than the restored snapshot and stays", live)
 	}
 	if program && (res == backup.Restored || res == backup.Kept) {
-		if err := s.Clear(); err != nil {
+		if err := clear(addonDir); err != nil {
 			logf("battery: backup: emptying the staging: %v", err)
 		}
 	}
@@ -174,10 +275,12 @@ type Runner struct {
 	days   int
 }
 
-// CopyChoices are the ages in days the addon's own snapshot may reach before it is written again
-// (where the system runs no hook): every write is a full copy of the database on the user
-// partition, so a weekly one spares the SD card six of seven copies, and a restored backup then
-// lacks up to a week of readings instead of a day.
+// CopyChoices are the ages in days the addon's own copy may reach before it is renewed (where the
+// system runs no hook), when something changed: the database's copy is a full copy of the file,
+// renewed only when the database itself changed (a battery change, an edit, the change log taken
+// in); the readings of the days between are in the change log, whose copy is small. A weekly one
+// spares the SD card six of seven renewals, and a restored backup then lacks up to a week of
+// readings instead of a day.
 var CopyChoices = []int{1, 7}
 
 // ValidCopyDays says whether days is one of CopyChoices.
@@ -269,7 +372,7 @@ func (r *Runner) Init() {
 			r.Log("battery: backup: %v", err)
 		}
 		if _, by, ok := s.Own(); ok && by == backup.ByAddon {
-			s.Clear()
+			clear(r.AddonDir)
 		}
 		r.Log("battery: backup: the system takes a snapshot of the database before every backup")
 		return
@@ -310,13 +413,46 @@ func (r *Runner) Run(ctx context.Context) {
 	}
 }
 
-// Check writes the daily snapshot when there is none of the addon's own or it is older than maxAge.
+// Check renews the addon's own copy where the system runs no hook, and only what changed: the
+// change log's copy when the log changed and its copy is maxAge old, the database's when the
+// database changed and its copy is maxAge old - or the log's copy is renewed (a log the database
+// took in meanwhile must not leave a gap) - or there is none of the addon's own. Nothing changed:
+// nothing is written, however old the copy.
 func (r *Runner) Check(ctx context.Context, maxAge time.Duration) {
 	s := For(r.AddonDir)
-	if age, by, ok := s.Own(); ok && by == backup.ByAddon && age < maxAge {
+	path := r.Store.Path()
+	if path == "" {
+		return // the store waits for its location; the copy waits with it
+	}
+	age, by, ok := s.Own()
+	ours := ok && by == backup.ByAddon
+	snapT := mtime(s.Path())
+	liveT := mtime(path)
+	if w := mtime(path + "-wal"); w.After(liveT) {
+		liveT = w
+	}
+	devRows, histRows := r.Store.Pending()
+	dbChanged := devRows > 0 || liveT.After(snapT)
+	staged, live := stagedDelta(r.AddonDir), store.DeltaPath(path)
+	_, liveErr := os.Stat(live)
+	stagedT := mtime(staged)
+	deltaChanged := histRows > 0 || liveErr == nil && mtime(live).After(stagedT) || liveErr != nil && !stagedT.IsZero()
+	deltaDue := deltaChanged && (stagedT.IsZero() || time.Since(stagedT) >= maxAge)
+	dbDue := !ours || dbChanged && (age >= maxAge || deltaDue)
+	if !dbDue && !deltaDue {
 		return
 	}
-	err := r.Store.Snapshot(ctx, func(db *sql.DB) error { return s.Write(ctx, db, backup.ByAddon) })
+	err := r.Store.Snapshot(ctx, func(db *sql.DB, dbPath string) error {
+		if deltaDue || dbDue {
+			if err := copyDelta(store.DeltaPath(dbPath), staged); err != nil {
+				return fmt.Errorf("copying the change log: %w", err)
+			}
+		}
+		if dbDue {
+			return s.Write(ctx, db, backup.ByAddon)
+		}
+		return nil
+	})
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if err != nil {

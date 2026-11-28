@@ -261,15 +261,24 @@ export interface StorageHealth {
     error?: string;
     path: string;
     location: {location: string; folder?: string};
+    /** Rows held in RAM until the next write. */
     pending: number;
+    /** Rows in the change log beside the database (delta_bytes long) that the database has not taken in yet. */
+    delta_rows?: number;
+    delta_bytes?: number;
     dropped: number;
     last_flush?: string;
     flushes: number;
+    /** When the database last took the change log in (this run). */
+    last_merge?: string;
     size_bytes: number;
     in_backup: boolean;
     /** The write interval in minutes; interval_fixed: the daemon's -flush flag sets it. */
     interval_minutes?: number;
     interval_fixed?: boolean;
+    /** The setting's choices and default, in minutes. */
+    interval_choices?: number[];
+    interval_default?: number;
 }
 
 /** The database's part in the system backup (GET storage → backup). */
