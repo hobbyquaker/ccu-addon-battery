@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [1.6.0] - 2026-11-29
 
 - **Every system: the addon writes far less to the SD card.** New readings are no longer written into
   the database at every write interval: only the new ones are appended to a small change log beside

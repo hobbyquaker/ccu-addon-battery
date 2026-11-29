@@ -123,7 +123,10 @@ its checkpoints, the change log, the `-shm`):
 | 1.6.0: the change log, 30 minutes | 1.6 | 4.4 KB |
 
 Of the 4.3 KB/h about 1 KB is the change log's appends and the rest the two intakes of the 60 days
-with their checkpoints. The interval decides how much a power cut loses, hardly the bytes. (Measured
+with their checkpoints. These are the bytes handed to the kernel; a file system writes whole 4 KiB
+blocks and its own journal, so each small append costs about two blocks on the card - about 1 KB/h
+at 6 hours, but some 16 KB/h at 30 minutes and megabytes a day at 1 minute. The interval decides
+how much a power cut loses, and below an hour the bytes as well. (Measured
 under `strace` before 1.3.0, 24 hours: 308 KB/h with every report's current row and a 10-minute
 interval.)
 
