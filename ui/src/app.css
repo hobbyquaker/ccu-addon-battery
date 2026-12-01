@@ -678,6 +678,16 @@ button.bat-link.bat-truncate {
     text-align: right;
 }
 
+/* the batteries in stock per size: the text fields take the room, the price and Clear keep theirs */
+.bat-kinds input[type='text']:not(.bat-price-input) {
+    width: 100%;
+    min-width: 7em;
+}
+
+.bat-kind-clear {
+    white-space: nowrap;
+}
+
 .bat-form select#bat-horizon {
     width: auto;
     min-width: 14em;

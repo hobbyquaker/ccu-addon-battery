@@ -1,13 +1,20 @@
 <script lang="ts">
     // The Shopping tab: which devices are low now or due within the horizon, what they need per
     // battery type against the stock at home, and what to buy - copyable as text. The stock and
-    // the horizon are settings saved for next time.
+    // the horizon are settings saved for next time. Below the list the kind in stock per battery
+    // size (vendor, product line, price of one), which the change dialog suggests.
     import {i18n, t} from 'occulite-ui/i18n';
     import type {NoticesStore} from 'occulite-ui/notices';
 
     import DevicePicture from './DevicePicture.svelte';
     import {get, put} from './api.js';
-    import {describeSlots, formatDateTime, formatDays, type DeviceForecast, type ShoppingItem} from './model.js';
+    import {describeSlots, formatDateTime, formatDays, parsePrice, priceInput, type DeviceForecast, type ShoppingItem, type StockKind} from './model.js';
+
+    interface KindEdit {
+        vendor: string;
+        product: string;
+        price: string;
+    }
 
     let {notices, onopen}: {notices: NoticesStore; onopen?: (key: string) => void} = $props();
 
@@ -19,16 +26,28 @@
     let error = $state('');
     let saving = $state(false);
     let settingsDays = $state(90);
+    let types = $state<string[]>([]);
+    let kinds = $state<Record<string, KindEdit>>({});
+    let vendors = $state<string[]>([]);
+    let productsByVendor = $state<Record<string, string[]>>({});
 
     async function load(withDays?: number) {
         try {
             const q = withDays ? `?days=${withDays}&lang=${i18n.language}` : `?lang=${i18n.language}`;
-            const r = await get<{days: number; stock: Record<string, number>; items: ShoppingItem[]; devices: DeviceForecast[]}>(`api/v1/shopping${q}`);
+            const r = await get<{days: number; stock: Record<string, number>; kinds?: Record<string, StockKind>; types?: string[]; items: ShoppingItem[]; devices: DeviceForecast[]}>(`api/v1/shopping${q}`);
             days = r.days;
             if (!withDays) settingsDays = r.days;
             items = r.items;
             devices = r.devices;
             stock = {...r.stock};
+            types = r.types ?? [];
+            const k: Record<string, KindEdit> = {};
+            for (const t of types) {
+                const v = r.kinds?.[t];
+                k[t] = {vendor: v?.vendor ?? '', product: v?.product ?? '', price: priceInput(v?.price_cents, i18n.language)};
+                if (v?.vendor) void loadProducts(v.vendor);
+            }
+            kinds = k;
             error = '';
         } catch (e) {
             error = (e as Error).message;
@@ -42,6 +61,43 @@
         load();
     });
 
+    $effect(() => {
+        get<{suggestions: {value: string}[]}>('api/v1/suggestions?field=vendor&limit=50')
+            .then((r) => (vendors = r.suggestions.map((s) => s.value)))
+            .catch(() => (vendors = []));
+    });
+
+    async function loadProducts(vendor: string): Promise<void> {
+        const key = vendor.trim().toLowerCase();
+        if (!key || productsByVendor[key]) return;
+        try {
+            const r = await get<{suggestions: {value: string}[]}>(`api/v1/suggestions?field=product&limit=50&vendor=${encodeURIComponent(vendor.trim())}`);
+            productsByVendor = {...productsByVendor, [key]: r.suggestions.map((s) => s.value)};
+        } catch {
+            productsByVendor = {...productsByVendor, [key]: []};
+        }
+    }
+
+    const kindPrices = $derived(Object.fromEntries(Object.entries(kinds).map(([k, v]) => [k, parsePrice(v.price)])));
+    const kindsOk = $derived(Object.values(kindPrices).every((p) => p === undefined || (!Number.isNaN(p) && p <= 100000)));
+
+    function clearKind(type: string) {
+        kinds[type] = {vendor: '', product: '', price: ''};
+    }
+
+    function kindsPayload(): Record<string, StockKind> {
+        const out: Record<string, StockKind> = {};
+        for (const [k, v] of Object.entries(kinds)) {
+            const kind: StockKind = {};
+            if (v.vendor.trim()) kind.vendor = v.vendor.trim();
+            if (v.product.trim()) kind.product = v.product.trim();
+            const p = kindPrices[k];
+            if (p !== undefined && !Number.isNaN(p)) kind.price_cents = p;
+            if (Object.keys(kind).length) out[k] = kind;
+        }
+        return out;
+    }
+
     const lang = $derived(i18n.language);
 
     async function saveStock() {
@@ -49,7 +105,7 @@
         try {
             const clean: Record<string, number> = {};
             for (const [k, v] of Object.entries(stock)) if (v > 0) clean[k] = v;
-            await put('api/v1/settings', {shopping: {days, stock: clean}});
+            await put('api/v1/settings', {shopping: {days, stock: clean, kinds: kindsPayload()}});
             notices.push('info', t('shopping.saved'));
             settingsDays = days;
             await load(days);
@@ -128,10 +184,47 @@
                 <p class="bat-muted">{listText ? t('shopping.summary', {list: listText}) : t('shopping.covered')}</p>
             {/if}
             <div class="bat-actions">
-                <button type="button" class="primary" onclick={saveStock} disabled={saving}>{t('shopping.save')}</button>
+                <button type="button" class="primary" onclick={saveStock} disabled={saving || !kindsOk}>{t('shopping.save')}</button>
                 <button type="button" onclick={copy} disabled={!listText}>{t('shopping.copy')}</button>
             </div>
             <p class="bat-muted">{t('shopping.stockHint')}</p>
+        </section>
+
+        <section class="bat-card" data-testid="stock-kinds">
+            <h2>{t('kinds.title')}</h2>
+            <p class="bat-muted">{t('kinds.hint')}</p>
+            {#if types.length === 0}
+                <p class="bat-empty">{t('kinds.none')}</p>
+            {:else}
+                <table class="bat-plain bat-kinds">
+                    <thead><tr><th>{t('kinds.size')}</th><th>{t('change.vendor')}</th><th>{t('change.product')}</th><th>{t('change.price')} <span class="bat-muted">(€ {t('change.price.each')})</span></th><th></th></tr></thead>
+                    <tbody>
+                        {#each types as ty (ty)}
+                            {#if kinds[ty]}
+                                <tr data-testid="kind-{ty}">
+                                    <td>{ty}</td>
+                                    <td><input class="hmm-input" type="text" maxlength="80" list="bat-kind-vendors" autocomplete="off" aria-label="{ty}: {t('change.vendor')}" placeholder={t('change.vendor.example')} bind:value={kinds[ty].vendor} onchange={() => loadProducts(kinds[ty]?.vendor ?? "")} /></td>
+                                    <td><input class="hmm-input" type="text" maxlength="80" list="bat-kind-products-{ty}" autocomplete="off" aria-label="{ty}: {t('change.product')}" bind:value={kinds[ty].product} /></td>
+                                    <td><input class="hmm-input bat-price-input" type="text" inputmode="decimal" maxlength="10" aria-label="{ty}: {t('change.price')}" placeholder={lang === 'de' ? '0,45' : '0.45'} bind:value={kinds[ty].price} aria-invalid={kindPrices[ty] !== undefined && (Number.isNaN(kindPrices[ty]) || (kindPrices[ty] as number) > 100000)} /></td>
+                                    <td><button type="button" class="bat-kind-clear" aria-label={t('kinds.clear.label', {type: ty})} disabled={!kinds[ty].vendor && !kinds[ty].product && !kinds[ty].price} onclick={() => clearKind(ty)}>{t('kinds.clear')}</button></td>
+                                </tr>
+                            {/if}
+                        {/each}
+                    </tbody>
+                </table>
+                <datalist id="bat-kind-vendors">
+                    {#each vendors as v (v)}<option value={v}></option>{/each}
+                </datalist>
+                {#each types as ty (ty)}
+                    <datalist id="bat-kind-products-{ty}">
+                        {#each productsByVendor[(kinds[ty]?.vendor ?? '').trim().toLowerCase()] ?? [] as p (p)}<option value={p}></option>{/each}
+                    </datalist>
+                {/each}
+                {#if !kindsOk}<p class="bat-muted" role="alert">{t('kinds.badPrice')}</p>{/if}
+                <div class="bat-actions">
+                    <button type="button" class="primary" onclick={saveStock} disabled={saving || !kindsOk}>{t('kinds.save')}</button>
+                </div>
+            {/if}
         </section>
 
         <section class="bat-card" data-testid="due-list">

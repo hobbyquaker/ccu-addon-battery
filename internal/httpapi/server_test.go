@@ -551,6 +551,29 @@ func TestForecastAndSettingsAPI(t *testing.T) {
 	if b, err := os.ReadFile(filepath.Join(addon, "etc", "battery.json")); err != nil || !strings.Contains(string(b), `"shopping"`) || !strings.Contains(string(b), `"notify"`) {
 		t.Fatalf("settings file: %s %v", b, err)
 	}
+	// the kind in stock per size: saved, kept by a PUT without kinds, cleared one by one and with {}
+	w = call(h, "PUT", "/addons/battery/api/v1/settings", user, `{"shopping":{"days":60,"stock":{"AA":4},"kinds":{"AA":{"vendor":"Varta","product":"Longlife","price_cents":45},"CR2032":{"vendor":"Renata"}}}}`, csrf...)
+	if w.Code != 200 || !strings.Contains(w.Body.String(), `"kinds":{"AA":{"vendor":"Varta","product":"Longlife","price_cents":45},"CR2032":{"vendor":"Renata"}}`) {
+		t.Fatalf("put kinds: %d %s", w.Code, w.Body)
+	}
+	w = call(h, "PUT", "/addons/battery/api/v1/settings", user, `{"shopping":{"days":60,"stock":{"AA":5}}}`, csrf...)
+	if w.Code != 200 || !strings.Contains(w.Body.String(), `"vendor":"Varta"`) || !strings.Contains(w.Body.String(), `"AA":5`) {
+		t.Fatalf("a PUT without kinds keeps them: %d %s", w.Code, w.Body)
+	}
+	if w := call(h, "GET", "/addons/battery/api/v1/shopping", user, ""); w.Code != 200 || !strings.Contains(w.Body.String(), `"types":["AA","CR2032"]`) || !strings.Contains(w.Body.String(), `"product":"Longlife"`) {
+		t.Fatalf("shopping with kinds: %d %s", w.Code, w.Body)
+	}
+	w = call(h, "PUT", "/addons/battery/api/v1/settings", user, `{"shopping":{"days":60,"stock":{"AA":5},"kinds":{"AA":{"vendor":"Varta","product":"Longlife","price_cents":45},"CR2032":{}}}}`, csrf...)
+	if w.Code != 200 || strings.Contains(w.Body.String(), "Renata") || !strings.Contains(w.Body.String(), "Varta") {
+		t.Fatalf("clear one kind: %d %s", w.Code, w.Body)
+	}
+	if w := call(h, "PUT", "/addons/battery/api/v1/settings", user, `{"shopping":{"days":60,"kinds":{"AA":{"price_cents":-1}}}}`, csrf...); w.Code != 422 {
+		t.Fatalf("a negative price: %d %s", w.Code, w.Body)
+	}
+	w = call(h, "PUT", "/addons/battery/api/v1/settings", user, `{"shopping":{"days":60,"stock":{"AA":5},"kinds":{}}}`, csrf...)
+	if w.Code != 200 || !strings.Contains(w.Body.String(), `"kinds":{}`) {
+		t.Fatalf("clear all kinds: %d %s", w.Code, w.Body)
+	}
 	if w := call(h, "PUT", "/addons/battery/api/v1/settings", user, `{"notify":{"channel":"ntfy","url":"https://ntfy.sh"}}`, csrf...); w.Code != 422 {
 		t.Fatalf("ntfy without a topic: %d %s", w.Code, w.Body)
 	}

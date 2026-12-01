@@ -60,6 +60,11 @@ func TestValidate(t *testing.T) {
 		{Shopping: Shopping{Days: 10}, Notify: Notify{Channel: "ntfy", URL: "https://ntfy.sh", Topic: "a/b"}},
 		{Shopping: Shopping{Days: 10}, Notify: Notify{Channel: "webhook", URL: "https://x", Headers: map[string]string{"Bad Name": "v"}}},
 		{Shopping: Shopping{Days: 10}, Notify: Notify{Events: []string{"boom"}}},
+		{Shopping: Shopping{Days: 10, Kinds: map[string]Kind{"": {Vendor: "Varta"}}}},
+		{Shopping: Shopping{Days: 10, Kinds: map[string]Kind{"AA": {Vendor: strings.Repeat("x", 81)}}}},
+		{Shopping: Shopping{Days: 10, Kinds: map[string]Kind{"AA": {Product: strings.Repeat("x", 81)}}}},
+		{Shopping: Shopping{Days: 10, Kinds: map[string]Kind{"AA": {PriceCents: ptr(-1)}}}},
+		{Shopping: Shopping{Days: 10, Kinds: map[string]Kind{"AA": {PriceCents: ptr(MaxPriceCents + 1)}}}},
 	}
 	for i, s := range bad {
 		if err := s.Validate(); err == nil {
@@ -69,5 +74,48 @@ func TestValidate(t *testing.T) {
 	ok := Settings{Shopping: Shopping{Days: 10}, Notify: Notify{Channel: "webhook", URL: "http://127.0.0.1:8099/hook/", Language: "fr"}}
 	if err := ok.Validate(); err != nil || ok.Notify.URL != "http://127.0.0.1:8099/hook" || ok.Notify.Language != "de" || len(ok.Notify.Events) != 0 {
 		t.Errorf("ok: %+v %v", ok, err)
+	}
+}
+
+func ptr(n int) *int { return &n }
+
+// The kind in stock per size: trimmed, an empty one cleared, saved and read back, copied by Get.
+func TestKinds(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "etc", "battery.json")
+	f, err := Open(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if k := f.Get().Shopping.Kinds; k == nil || len(k) != 0 {
+		t.Fatalf("defaults: %#v", k)
+	}
+	s := f.Get()
+	s.Shopping.Kinds = map[string]Kind{
+		"AA":  {Vendor: " Varta ", Product: " Longlife Power", PriceCents: ptr(45)},
+		"AAA": {},                   // empty: cleared
+		"CR2": {PriceCents: ptr(0)}, // a price of 0 is a price
+	}
+	if err := f.Set(s); err != nil {
+		t.Fatal(err)
+	}
+	g := f.Get()
+	if len(g.Shopping.Kinds) != 2 || g.Shopping.Kinds["AA"].Vendor != "Varta" || g.Shopping.Kinds["AA"].Product != "Longlife Power" || *g.Shopping.Kinds["AA"].PriceCents != 45 || *g.Shopping.Kinds["CR2"].PriceCents != 0 {
+		t.Fatalf("saved: %#v", g.Shopping.Kinds)
+	}
+	*g.Shopping.Kinds["AA"].PriceCents = 99
+	g.Shopping.Kinds["AA"] = Kind{Vendor: "x"}
+	if k := f.Get().Shopping.Kinds["AA"]; k.Vendor != "Varta" || *k.PriceCents != 45 {
+		t.Fatalf("Get must copy: %#v", k)
+	}
+	// a restart reads them back
+	f2, err := Open(p)
+	if err != nil || f2.Get().Shopping.Kinds["AA"].Product != "Longlife Power" {
+		t.Fatalf("reopen: %#v %v", f2.Get().Shopping.Kinds, err)
+	}
+	// a file of an older version has no kinds: none, not an error
+	os.WriteFile(p, []byte(`{"shopping": {"days": 30, "stock": {"AA": 2}}}`), 0o644)
+	f3, err := Open(p)
+	if err != nil || f3.Get().Shopping.Kinds == nil || len(f3.Get().Shopping.Kinds) != 0 || f3.Get().Shopping.Stock["AA"] != 2 {
+		t.Fatalf("old file: %#v %v", f3.Get().Shopping, err)
 	}
 }

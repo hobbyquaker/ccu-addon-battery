@@ -1136,6 +1136,13 @@
        "type": "integer"
       },
       "description": "what is at home, per battery type"
+     },
+     "kinds": {
+      "type": "object",
+      "additionalProperties": {
+       "$ref": "#/components/schemas/StockKind"
+      },
+      "description": "the kind in stock per battery type, one each, no history (a new purchase replaces it); in a PUT a missing kinds keeps the saved ones, {} clears them"
      }
     }
    },
@@ -1206,6 +1213,27 @@
      },
      "writable": {
       "type": "boolean"
+     }
+    }
+   },
+   "StockKind": {
+    "type": "object",
+    "description": "the battery in stock for one size: the change dialog's suggestion for a slot of that size; every field optional, one without any is removed",
+    "properties": {
+     "vendor": {
+      "type": "string",
+      "maxLength": 80
+     },
+     "product": {
+      "type": "string",
+      "maxLength": 80,
+      "description": "the product line"
+     },
+     "price_cents": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 100000,
+      "description": "the price of one battery in cents"
      }
     }
    }
@@ -3578,7 +3606,7 @@
   },
   "/api/v1/shopping": {
    "get": {
-    "summary": "the shopping list: what the devices low now or due within the horizon need, per battery type, minus the stock",
+    "summary": "the shopping list: what the devices low now or due within the horizon need, per battery type, minus the stock; the kind in stock per type and every battery type the devices take",
     "parameters": [
      {
       "name": "days",
@@ -3611,6 +3639,19 @@
            "additionalProperties": {
             "type": "integer"
            }
+          },
+          "kinds": {
+           "type": "object",
+           "additionalProperties": {
+            "$ref": "#/components/schemas/StockKind"
+           }
+          },
+          "types": {
+           "type": "array",
+           "items": {
+            "type": "string"
+           },
+           "description": "every battery type of the tracked devices and of the stock and kinds, sorted"
           },
           "items": {
            "type": "array",

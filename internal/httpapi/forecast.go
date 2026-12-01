@@ -139,7 +139,8 @@ type ShoppingItem struct {
 }
 
 // shopping answers GET shopping: what the devices due within the horizon (or low now) need,
-// per battery type, minus the stock.
+// per battery type, minus the stock; beside it the kind in stock per type and every battery
+// type the devices take (types), the rows of the kinds table.
 func (o Options) shopping(w http.ResponseWriter, r *http.Request) {
 	s := o.currentSettings()
 	days := daysParam(r, s.Shopping.Days)
@@ -150,7 +151,19 @@ func (o Options) shopping(w http.ResponseWriter, r *http.Request) {
 	}
 	due := []DeviceForecast{}
 	byType := map[string]*ShoppingItem{}
+	known := map[string]bool{}
+	for k := range s.Shopping.Stock {
+		known[k] = true
+	}
+	for k := range s.Shopping.Kinds {
+		known[k] = true
+	}
 	for _, d := range list {
+		for _, sl := range d.Slots {
+			if sl.Type != "" && sl.Type != "fixed" && sl.Type != "pack" {
+				known[sl.Type] = true
+			}
+		}
 		if d.Forecast.State != forecast.StateLow && d.Forecast.State != forecast.StateDue && d.Forecast.State != forecast.StateSoon {
 			continue
 		}
@@ -190,7 +203,12 @@ func (o Options) shopping(w http.ResponseWriter, r *http.Request) {
 		}
 		return items[i].Type < items[j].Type
 	})
-	writeJSON(w, 200, map[string]any{"days": days, "stock": s.Shopping.Stock, "items": items, "devices": due})
+	types := make([]string, 0, len(known))
+	for k := range known {
+		types = append(types, k)
+	}
+	sort.Strings(types)
+	writeJSON(w, 200, map[string]any{"days": days, "stock": s.Shopping.Stock, "kinds": s.Shopping.Kinds, "types": types, "items": items, "devices": due})
 }
 
 // putSettings takes the shopping and notification settings (either or both) and saves them.
@@ -211,7 +229,11 @@ func (o Options) putSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	cur := o.Settings.Get()
 	if body.Shopping != nil {
+		kinds := cur.Shopping.Kinds
 		cur.Shopping = *body.Shopping
+		if cur.Shopping.Kinds == nil {
+			cur.Shopping.Kinds = kinds // a client that does not know the kinds keeps them
+		}
 	}
 	if body.Notify != nil {
 		cur.Notify = *body.Notify

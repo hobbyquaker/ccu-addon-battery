@@ -1,6 +1,6 @@
 // Package settings holds the user's settings in etc/battery.json beside the storage location
-// (store.SaveLocation) and the detection windows: the shopping horizon and the stock of
-// batteries, and the notification channel. Reads keep the file's other keys; writes are atomic.
+// (store.SaveLocation) and the detection windows: the shopping horizon, the stock of
+// batteries and the kind in stock per size, and the notification channel. Reads keep the file's other keys; writes are atomic.
 package settings
 
 import (
@@ -22,7 +22,21 @@ type Shopping struct {
 	Days int `json:"days"`
 	// Stock is what the user has at home, per battery type ("AA": 4).
 	Stock map[string]int `json:"stock"`
+	// Kinds is the kind of battery in stock per battery type ("AA": Varta, Longlife, 0.45 €):
+	// the change dialog's suggestion for a slot of that type. One per type, no history: a new
+	// purchase replaces it. In a PUT a missing kinds keeps the saved ones; {} clears them.
+	Kinds map[string]Kind `json:"kinds"`
 }
+
+// Kind is the battery in stock for one size: vendor, product line and the price of one.
+type Kind struct {
+	Vendor     string `json:"vendor,omitempty"`
+	Product    string `json:"product,omitempty"`
+	PriceCents *int   `json:"price_cents,omitempty"`
+}
+
+// MaxPriceCents is the highest price of one battery a kind takes (1000 €).
+const MaxPriceCents = 100000
 
 // Notify is the notification channel.
 type Notify struct {
@@ -53,7 +67,7 @@ type Settings struct {
 // Defaults are an unconfigured addon's settings.
 func Defaults() Settings {
 	return Settings{
-		Shopping: Shopping{Days: 90, Stock: map[string]int{}},
+		Shopping: Shopping{Days: 90, Stock: map[string]int{}, Kinds: map[string]Kind{}},
 		Notify:   Notify{Channel: "", Events: []string{"low", "due", "inbox"}, Language: "de"},
 	}
 }
@@ -76,6 +90,26 @@ func (s *Settings) Validate() error {
 		if v == 0 {
 			delete(s.Shopping.Stock, k)
 		}
+	}
+	if s.Shopping.Kinds == nil {
+		s.Shopping.Kinds = map[string]Kind{}
+	}
+	for k, v := range s.Shopping.Kinds {
+		if strings.TrimSpace(k) == "" || len(k) > 20 {
+			return fmt.Errorf("shopping.kinds: %q is not a battery type", k)
+		}
+		v.Vendor, v.Product = strings.TrimSpace(v.Vendor), strings.TrimSpace(v.Product)
+		if len(v.Vendor) > 80 || len(v.Product) > 80 {
+			return fmt.Errorf("shopping.kinds.%s: vendor and product are at most 80 characters", k)
+		}
+		if v.PriceCents != nil && (*v.PriceCents < 0 || *v.PriceCents > MaxPriceCents) {
+			return fmt.Errorf("shopping.kinds.%s.price_cents is 0 to %d", k, MaxPriceCents)
+		}
+		if v.Vendor == "" && v.Product == "" && v.PriceCents == nil {
+			delete(s.Shopping.Kinds, k) // an empty kind is no kind: cleared
+			continue
+		}
+		s.Shopping.Kinds[k] = v
 	}
 	n := &s.Notify
 	switch n.Channel {
@@ -199,6 +233,14 @@ func copySettings(s Settings) Settings {
 	out.Shopping.Stock = map[string]int{}
 	for k, v := range s.Shopping.Stock {
 		out.Shopping.Stock[k] = v
+	}
+	out.Shopping.Kinds = map[string]Kind{}
+	for k, v := range s.Shopping.Kinds {
+		if v.PriceCents != nil {
+			p := *v.PriceCents
+			v.PriceCents = &p
+		}
+		out.Shopping.Kinds[k] = v
 	}
 	out.Notify.Events = append([]string{}, s.Notify.Events...)
 	if s.Notify.Headers != nil {

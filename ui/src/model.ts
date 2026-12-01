@@ -231,6 +231,13 @@ export interface DeviceForecast {
     forecast: Forecast;
 }
 
+/** The kind of battery in stock for one size (Shopping tab): the change dialog's suggestion. */
+export interface StockKind {
+    vendor?: string;
+    product?: string;
+    price_cents?: number;
+}
+
 export interface ShoppingItem {
     type: string;
     needed: number;
