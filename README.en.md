@@ -8,7 +8,7 @@ records the battery voltage and the low-battery flag of every device, detects ba
 them, lets you say which batteries went in, and turns the record into how long batteries last, which
 devices eat batteries, which batteries do best, what is due soon and what to buy.
 
-**Status: 1.6.0** ([changelog](CHANGELOG.md); the packages are on the [releases
+**Status: 1.7.0** ([changelog](CHANGELOG.md); the packages are on the [releases
 page](https://github.com/hobbyquaker/ccu-addon-battery/releases)). Tested on openccu-lite with real
 devices and on OpenCCU; feedback from piVCCU comes from the Homematic forum, on the CCU3 firmware so
 far without paired battery devices - feedback is welcome.
@@ -31,7 +31,8 @@ and language):
   since a battery's life depends on the device, the life per device model behind each row, plus a
   comparison within one model or size.
 - **Shopping:** which devices are low now or due within a horizon you choose, what they need per
-  battery type against the stock you keep at home, and what to buy - copyable as a list. The
+  battery type against the stock you keep at home, and what to buy - copyable as a list; per size,
+  which batteries are in stock, which the change dialog then suggests. The
   forecast behind it is in the Devices table's *Due* column: the expected life is the median of
   the device's own lives, with fewer than two the median of its model here, else the battery
   table's figure; due is the last change plus that minus a fortnight, pulled forward when the
@@ -109,7 +110,9 @@ deletable; here the imported ones, their origin in the note.
 
 *Gewechselt …* asks when, and per battery slot what went in: vendor and product line (suggested
 from the ones entered before), the price per battery (suggested: the last one paid) and whether
-they are rechargeable. The size comes from the battery table.
+they are rechargeable. The size comes from the battery table. When *Einkauf* (Shopping) names the
+batteries in stock for that size, their vendor, product line and price are already in the slot
+("suggested from your stock"); every field can be overwritten.
 
 ### Inbox (Eingang)
 
@@ -145,6 +148,15 @@ brackets is how many lives the value rests on.
 Which devices report low now or fall due in the chosen period, what they need per battery size,
 set against the stock at home, and what to buy - copyable as a list. Below it the devices that
 are due.
+
+**Batteries in stock (Batterien im Vorrat):** for every battery size your devices take you can
+enter which batteries you have at home now - vendor, product line and price per battery, all
+optional. The *Gewechselt …* (Changed…) dialog suggests exactly these for every slot of that size;
+without an entry it keeps the usual suggestions (vendor and product line from what was entered
+before, the price last paid). After the next purchase just enter the new batteries over them,
+*Leeren* (Clear) removes the entry. There is one entry per size, no list of purchases; the number
+in stock stays the *Vorrat* (In stock) column of the shopping list. The entries live in the
+addon's settings (`etc/battery.json`) and so are in every backup of the system.
 
 ### Statistics (Statistik)
 
@@ -346,8 +358,8 @@ go test -race ./...                      # the store, the recorder, the detector
 python3 data/check.py                    # the battery table
 (cd ui && npm ci && npm run check && npm test && npm run build)   # the app and the settings page
 (cd ui && npx playwright test)           # the device page in a browser against the real API (internal/e2eserver, after the build)
-VERSION=1.6.0 scripts/build.sh            # dist/battery-<arch>-<version>.tar.gz for aarch64, x86_64, armv7l
-scripts/install-test.sh 1.6.0             # the packages installed in a busybox container (docker, x86_64)
+VERSION=1.7.0 scripts/build.sh            # dist/battery-<arch>-<version>.tar.gz for aarch64, x86_64, armv7l
+scripts/install-test.sh 1.7.0             # the packages installed in a busybox container (docker, x86_64)
 ```
 
 A release is a tag `v<version>` on `main`: [release.yml](.github/workflows/release.yml) checks that

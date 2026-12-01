@@ -1,5 +1,20 @@
 # Changelog
 
+## [1.7.0] - 2026-12-01
+
+- **Every system: the batteries in stock, per size.** The *Einkauf* (Shopping) tab has a new table *Batterien im
+  Vorrat* (batteries in stock): for every battery size your devices take you can enter which batteries you have at
+  home now - vendor, product line and price per battery, each optional. The *Gewechselt …* (Changed…) dialog
+  suggests exactly these for every slot of that size, marked "Vorschlag aus dem Vorrat"; every field can still be
+  overwritten. Without an entry the dialog suggests what it did before (vendor and product line from what was
+  entered before, the price last paid). After the next purchase you enter the new batteries over the old ones;
+  *Leeren* (Clear) removes an entry. There is one entry per size and no purchase history; the number in stock
+  stays the shopping list's *Vorrat* column. The entries are kept in the addon's settings file and so survive a
+  restart, an update and a backup and restore of the system. (asked for by Slice in the homematic-forum)
+- **API:** `GET`/`PUT settings` carry `shopping.kinds` (per battery type `{vendor, product, price_cents}`); a `PUT`
+  whose `shopping` has no `kinds` keeps the saved ones, so an older client saving the stock does not remove them.
+  `GET shopping` answers `kinds` and `types`, every battery type the devices take.
+
 ## [1.6.0] - 2026-11-29
 
 - **Every system: the addon writes far less to the SD card.** New readings are no longer written into

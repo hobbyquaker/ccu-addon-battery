@@ -9,7 +9,7 @@ Batteriewechsel, lässt Sie eintragen, welche Batterien eingelegt wurden, und ma
 Protokoll: wie lange Batterien halten, welche Geräte Batteriefresser sind, welche Batterien am
 besten abschneiden, was bald fällig ist und was zu kaufen ist.
 
-**Stand: 1.6.0** ([Änderungen](CHANGELOG.md); die Pakete stehen auf der
+**Stand: 1.7.0** ([Änderungen](CHANGELOG.md); die Pakete stehen auf der
 [Release-Seite](https://github.com/hobbyquaker/ccu-addon-battery/releases)). Getestet auf
 openccu-lite mit echten Geräten und auf OpenCCU; Rückmeldungen von piVCCU gibt es aus dem
 Homematic-Forum, auf der CCU3-Firmware bisher ohne angelernte Batteriegeräte – Rückmeldungen sind
@@ -34,7 +34,7 @@ mit dessen Design und Sprache):
   hinter jeder Zeile, dazu ein Vergleich innerhalb eines Modells oder einer Größe.
 - **Einkauf:** welche Geräte jetzt leer melden oder in einem Zeitraum Ihrer Wahl fällig werden, was
   sie je Batteriegröße brauchen, gegen den Vorrat zu Hause gerechnet, und was zu kaufen ist – als
-  Liste kopierbar. Die Prognose dahinter steht in der Spalte *Fällig* der Geräteliste: die erwartete
+  Liste kopierbar; je Größe, welche Batterien im Vorrat sind, die der Wechseldialog dann vorschlägt. Die Prognose dahinter steht in der Spalte *Fällig* der Geräteliste: die erwartete
   Haltedauer ist der Median der eigenen Haltedauern des Geräts, bei weniger als zwei der Median
   seines Modells hier, sonst die Angabe der Batterietabelle; fällig ist der letzte Wechsel plus
   diese Dauer minus zwei Wochen, vorgezogen, wenn der Spannungstrend der letzten Wochen die
@@ -115,7 +115,9 @@ bearbeitbar und löschbar; hier die übernommenen mit ihrer Herkunft in der Noti
 
 *Gewechselt …* fragt, wann, und je Batteriefach, was eingelegt wurde: Hersteller und Typ (mit
 Vorschlägen aus den bisher eingetragenen), den Preis pro Batterie (vorgeschlagen: der zuletzt
-bezahlte) und ob es Akkus sind. Die Größe kommt aus der Batterietabelle.
+bezahlte) und ob es Akkus sind. Die Größe kommt aus der Batterietabelle. Ist unter *Einkauf* für
+diese Größe eingetragen, welche Batterien im Vorrat sind, stehen deren Hersteller, Typ und Preis
+schon im Fach („Vorschlag aus dem Vorrat“); jedes Feld lässt sich überschreiben.
 
 ### Eingang
 
@@ -152,6 +154,16 @@ den Kosten pro Jahr. Die Zahl in Klammern sagt, auf wie vielen Haltedauern der W
 Welche Geräte jetzt leer melden oder im gewählten Zeitraum fällig werden, was sie je
 Batteriegröße brauchen, gegen den Vorrat zu Hause gerechnet, und was zu kaufen ist – als Liste
 kopierbar. Darunter die fälligen Geräte selbst.
+
+**Batterien im Vorrat:** Je Batteriegröße, die Ihre Geräte brauchen, können Sie eintragen, welche
+Batterien Sie gerade zu Hause haben – Hersteller, Typ und Preis pro Batterie, alles freiwillig.
+Der Dialog *Gewechselt …* schlägt genau diese Werte für jedes Fach dieser Größe vor; ohne Eintrag
+bleibt es bei den bisherigen Vorschlägen (Hersteller und Typ aus dem bisher Eingetragenen, der
+zuletzt gezahlte Preis). Nach dem nächsten Einkauf tragen Sie die neuen Batterien einfach darüber
+ein, *Leeren* entfernt den Eintrag. Es gibt je Größe nur diesen einen Eintrag, keine Liste der
+Einkäufe; die Stückzahl im Vorrat bleibt die Spalte *Vorrat* der Einkaufsliste. Die Einträge
+stehen in den Einstellungen des Addons (`etc/battery.json`) und sind damit in jeder Sicherung des
+Systems.
 
 ### Statistik
 
@@ -372,8 +384,8 @@ go test -race ./...                      # Speicher, Aufzeichnung, Erkennung, We
 python3 data/check.py                    # die Batterietabelle
 (cd ui && npm ci && npm run check && npm test && npm run build)   # die Anwendung und die Einstellungsseite
 (cd ui && npx playwright test)           # die Geräteseite im Browser gegen die echte API (internal/e2eserver, nach dem Build)
-VERSION=1.6.0 scripts/build.sh            # dist/battery-<arch>-<version>.tar.gz für aarch64, x86_64, armv7l
-scripts/install-test.sh 1.6.0             # die Pakete in einem busybox-Container installiert (docker, x86_64)
+VERSION=1.7.0 scripts/build.sh            # dist/battery-<arch>-<version>.tar.gz für aarch64, x86_64, armv7l
+scripts/install-test.sh 1.7.0             # die Pakete in einem busybox-Container installiert (docker, x86_64)
 ```
 
 Ein Release ist ein Tag `v<version>` auf `main`: [release.yml](.github/workflows/release.yml) prüft,
