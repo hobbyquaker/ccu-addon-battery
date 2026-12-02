@@ -1,5 +1,19 @@
 # Changelog
 
+## [1.7.1] - 2026-12-02
+
+- **piVCCU: a stick whose UUID cannot be read is found again.** On piVCCU3, after the update to 1.7.0 the
+  *Datenbank* (Database) tab said "unavailable - the storage location is not present: no stick with the UUID … is mounted",
+  although the stick was mounted and its files were there; new readings waited in memory. piVCCU's container has
+  no udev, and there `blkid` cannot read every stick, so the stick's UUID came out empty. A mounted stick whose
+  label and UUID the system cannot read is now taken for the chosen stick when the chosen folder on it holds the
+  addon's database (`battery.db` or its change log). The journal says so once, and the *Datenbank* tab shows the
+  stick as the location with the note that it was recognised by its database. No new database is begun on such a
+  stick, and when two such sticks both hold one, the addon names both and waits rather than guess. (reported by
+  Slice in the homematic-forum)
+- **`blkid` gets more time:** 10 seconds instead of 3, for a stick that sleeps; a stick it could not read is asked
+  again after a minute, not at every retry.
+
 ## [1.7.0] - 2026-12-01
 
 - **Every system: the batteries in stock, per size.** The *Einkauf* (Shopping) tab has a new table *Batterien im
