@@ -44,6 +44,11 @@ type Store struct {
 	path string
 	loc  Location
 	err  error // why the store is not available or the last flush failed
+	// byContent is the mount point of the stick the open database is on when the stick was
+	// recognised by the database it holds (the system could not read its label or UUID); "" else.
+	// lastFindErr is the last such recognition that failed, logged once.
+	byContent   string
+	lastFindErr string
 	// queue holds the device rows to write (devices, slots, retirements); a row of the same
 	// device and kind replaces the one waiting (qidx), so the write takes only the last
 	queue []qent
@@ -159,15 +164,30 @@ func (c Config) settingsPath() string { return filepath.Join(c.AddonDir, "etc", 
 // Retry tries to open the configured location when the store is unavailable; true when open.
 func (s *Store) Retry() bool {
 	s.mu.Lock()
+	if s.db != nil {
+		s.mu.Unlock()
+		return true
+	}
+	s.mu.Unlock()
+	// the mounts outside the lock: blkid may take seconds for a sleeping stick, and the
+	// recorder's writes into RAM must not wait for it
+	mounts := s.cfg.Mounts()
+	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.db != nil {
 		return true
 	}
-	path, err := s.loc.Resolve(s.cfg.AddonDir, s.cfg.Mounts())
+	dir, byContent, err := s.loc.Find(s.cfg.AddonDir, mounts)
 	if err != nil {
 		s.err = err
+		if strings.Contains(err.Error(), "cannot tell which") && err.Error() != s.lastFindErr {
+			s.logf("store: %v", err)
+		}
+		s.lastFindErr = err.Error()
 		return false
 	}
+	s.lastFindErr = ""
+	path := filepath.Join(dir, FileName)
 	if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
 		if strings.HasPrefix(s.loc.ID, prefixPath) {
 			// a stick known only by where it is mounted: whatever is plugged in there would
@@ -192,6 +212,12 @@ func (s *Store) Retry() bool {
 		return false
 	}
 	s.db, s.path, s.err, s.delta = db, path, nil, deltaState{}
+	s.byContent = ""
+	if byContent != nil {
+		s.byContent = byContent.Path
+		s.logf("store: the system cannot read the label or UUID of the stick at %s (%s); it holds the database in %s, so it is taken for %s",
+			byContent.Path, byContent.Device, dir, s.loc.Stick())
+	}
 	s.logf("store: open %s (%s)", path, s.loc)
 	if s.pendingLocked() > 0 {
 		s.persistLocked()
@@ -302,6 +328,9 @@ type Health struct {
 	IntervalDefault int   `json:"interval_default"`
 	SizeBytes       int64 `json:"size_bytes"`
 	InBackup        bool  `json:"in_backup"`
+	// ByContent is the mount point of the stick the database is on when the system cannot read
+	// the stick's label or UUID and it was recognised by the database it holds; "" otherwise.
+	ByContent string `json:"by_content,omitempty"`
 }
 
 // Health answers the store's state.
@@ -310,7 +339,7 @@ func (s *Store) Health() Health {
 	defer s.mu.Unlock()
 	h := Health{State: "ok", Path: s.path, Location: s.loc, Pending: s.pendingLocked(), Delta: s.appended, DeltaBytes: s.delta.size, Dropped: s.drop,
 		Flushes: s.flushN, InBackup: s.loc.InBackup(), Interval: int(s.intervalLocked() / time.Minute), Fixed: s.fixed > 0,
-		IntervalChoices: IntervalChoices, IntervalDefault: int(IntervalDefault / time.Minute)}
+		IntervalChoices: IntervalChoices, IntervalDefault: int(IntervalDefault / time.Minute), ByContent: s.byContent}
 	if !s.last.IsZero() {
 		last := s.last
 		h.LastFlush = &last

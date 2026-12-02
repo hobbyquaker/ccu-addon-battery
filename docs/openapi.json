@@ -3073,7 +3073,7 @@
   },
   "/api/v1/storage": {
    "get": {
-    "summary": "the database's location, health, the candidate locations and its part in the system backup (backup: mode system or daily, last, error, notice, copy_days in daily mode); the health carries the write interval (interval_minutes, interval_choices, interval_default, and interval_fixed when the daemon's -flush flag sets it), the rows held in RAM (pending) and the rows of the change log the database has not taken in yet (delta_rows, delta_bytes; last_merge and merges: when and how often the database took the log in during this run)",
+    "summary": "the database's location, health, the candidate locations and its part in the system backup (backup: mode system or daily, last, error, notice, copy_days in daily mode); the health carries the write interval (interval_minutes, interval_choices, interval_default, and interval_fixed when the daemon's -flush flag sets it), the rows held in RAM (pending) and the rows of the change log the database has not taken in yet (delta_rows, delta_bytes; last_merge and merges: when and how often the database took the log in during this run); by_content, in the health and on a candidate, marks a stick whose label and UUID the system cannot read, taken for the current location because it holds the database there (the health carries its mount point)",
     "responses": {
      "200": {
       "description": "OK",

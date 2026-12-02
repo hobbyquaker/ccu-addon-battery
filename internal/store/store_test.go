@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -743,5 +744,258 @@ func TestOnSupply(t *testing.T) {
 	}
 	if devs, _ := s.Devices(ctx); devs[0].OnSupply != 0 || !devs[0].Ignored {
 		t.Fatalf("%+v", devs)
+	}
+}
+
+// B-38, piVCCU3: the container has no udev, and blkid could not read the stick, so the stick
+// that holds the database under usb-uuid: was "not present" although it was mounted. A stick
+// the system cannot name is taken for the location's when the location's folder on it holds the
+// database (the file or its change log); none is begun on such a stick, and two such sticks that
+// both hold one are refused.
+func TestFindByContent(t *testing.T) {
+	const uuid = "1c1f4ae7-d45c-46c8-b404-851149014dee"
+	// piVCCU's mount table, no /dev/disk, blkid answers nothing
+	dir := t.TempDir()
+	pm := filepath.Join(dir, "mounts")
+	os.WriteFile(pm, []byte("/dev/sda1 /media/usb1 ext4 rw,relatime 0 0\n/dev/sdb1 /media/usb2 vfat rw,relatime 0 0\n/dev/sdc1 /media/usb3 vfat rw 0 0\n"), 0o644)
+	os.MkdirAll(filepath.Join(dir, "by-uuid"), 0o755) // there, but empty
+	probed := map[string]int{}
+	probe := func(dev string) (string, string) {
+		probed[dev]++
+		if dev == "/dev/sdc1" {
+			return "", "AAAA-BBBB" // a stick the system does name
+		}
+		return "", ""
+	}
+	parsed := mountsFrom(pm, filepath.Join(dir, "by-label"), filepath.Join(dir, "by-uuid"), probe)
+	if len(parsed) != 3 || parsed[0].Kind() != "path" || parsed[1].Kind() != "path" || parsed[2].Kind() != "uuid" {
+		t.Fatalf("mounts: %+v", parsed)
+	}
+	if probed["/dev/sda1"] != 1 || probed["/dev/sdb1"] != 1 {
+		t.Fatalf("blkid asked: %v", probed)
+	}
+
+	for _, c := range []struct {
+		name     string
+		loc      Location
+		files    map[int][]string // mount index -> files in the location's folder there
+		mounts   []int            // which of the three are mounted (default all)
+		want     int              // the mount index found, -1 none
+		content  bool             // found by its database
+		errMatch string
+	}{
+		{name: "the database on the unreadable stick", loc: Location{ID: prefixUUID + uuid}, files: map[int][]string{0: {FileName}}, want: 0, content: true},
+		{name: "only the change log there", loc: Location{ID: prefixUUID + uuid}, files: map[int][]string{1: {FileName + DeltaSuffix}}, want: 1, content: true},
+		{name: "the database and its change log", loc: Location{ID: prefixUUID + uuid}, files: map[int][]string{0: {FileName, FileName + DeltaSuffix}}, want: 0, content: true},
+		{name: "a folder of its own", loc: Location{ID: prefixUUID + uuid, Folder: "data/bat"}, files: map[int][]string{1: {FileName}}, want: 1, content: true},
+		{name: "the database in another folder is not this location's", loc: Location{ID: prefixUUID + uuid, Folder: "other"}, files: map[int][]string{0: {"../" + DefaultFolder + "/" + FileName}}, want: -1, errMatch: "no stick with the UUID " + uuid},
+		{name: "no database on any unreadable stick: none begun", loc: Location{ID: prefixUUID + uuid}, want: -1, errMatch: "no stick with the UUID " + uuid},
+		{name: "a stick the system names with another UUID is not taken", loc: Location{ID: prefixUUID + uuid}, files: map[int][]string{2: {FileName}}, want: -1, errMatch: "no stick with the UUID"},
+		{name: "a label location the same way", loc: Location{ID: prefixLabel + "BATTERY"}, files: map[int][]string{1: {FileName}}, want: 1, content: true},
+		{name: "two unreadable sticks with a database: refused", loc: Location{ID: prefixUUID + uuid}, files: map[int][]string{0: {FileName}, 1: {FileName + DeltaSuffix}}, want: -1, errMatch: "cannot tell which is UUID " + uuid},
+		{name: "the named stick wins over an unreadable one", loc: Location{ID: prefixUUID + "AAAA-BBBB"}, files: map[int][]string{0: {FileName}, 2: {FileName}}, want: 2},
+		{name: "usb-path: stays by its mount point", loc: Location{ID: prefixPath + "MOUNT1"}, files: map[int][]string{0: {FileName}}, want: 1},
+		{name: "a folder named like the file is no database", loc: Location{ID: prefixUUID + uuid}, files: map[int][]string{0: {FileName + "/"}}, want: -1, errMatch: "no stick with the UUID"},
+		{name: "nothing mounted", loc: Location{ID: prefixUUID + uuid}, mounts: []int{}, want: -1, errMatch: "no stick with the UUID"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			root := t.TempDir()
+			var mounts []Mount
+			idx := c.mounts
+			if idx == nil {
+				idx = []int{0, 1, 2}
+			}
+			paths := map[int]string{}
+			for _, i := range []int{0, 1, 2} {
+				paths[i] = filepath.Join(root, "usb"+string(rune('1'+i)))
+				os.MkdirAll(paths[i], 0o755)
+			}
+			for _, i := range idx {
+				m := parsed[i]
+				m.Path = paths[i]
+				mounts = append(mounts, m)
+			}
+			loc := c.loc
+			if strings.HasPrefix(loc.ID, prefixPath) {
+				// the test's mount points are temporary directories, not /media/usb<N>
+				mountShape = regexp.MustCompile(`^/`)
+				t.Cleanup(func() { mountShape = regexp.MustCompile(`^/media/usb[0-9]$`) })
+				loc.ID = prefixPath + paths[1]
+			}
+			folder := loc.Folder
+			if folder == "" {
+				folder = DefaultFolder
+			}
+			for i, files := range c.files {
+				d := filepath.Join(paths[i], filepath.FromSlash(folder))
+				for _, f := range files {
+					if strings.HasSuffix(f, "/") {
+						os.MkdirAll(filepath.Join(d, f), 0o755)
+						continue
+					}
+					full := filepath.Join(d, filepath.FromSlash(f))
+					os.MkdirAll(filepath.Dir(full), 0o755)
+					os.WriteFile(full, []byte("x"), 0o644)
+				}
+			}
+			got, byContent, err := loc.Find("/addon", mounts)
+			if c.want < 0 {
+				if err == nil || !errors.Is(err, ErrNotPresent) || !strings.Contains(err.Error(), c.errMatch) {
+					t.Fatalf("got %q %v, want an error with %q", got, err, c.errMatch)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if want := filepath.Join(paths[c.want], filepath.FromSlash(folder)); got != want {
+				t.Fatalf("got %s, want %s", got, want)
+			}
+			if (byContent != nil) != c.content || (byContent != nil && byContent.Path != paths[c.want]) {
+				t.Fatalf("by content: %+v, want %v", byContent, c.content)
+			}
+			if d, err := loc.Dir("/addon", mounts); err != nil || d != got {
+				t.Fatalf("Dir: %s %v", d, err)
+			}
+		})
+	}
+}
+
+// The store on such a stick: it opens the database found by its content, says so once in the log
+// and in its health, offers the stick under the location's id as the current one, and waits
+// without beginning a database where it finds none.
+func TestStoreOnAnUnreadableStick(t *testing.T) {
+	const id = "usb-uuid:1c1f4ae7-d45c-46c8-b404-851149014dee"
+	stick := t.TempDir()
+	other := t.TempDir()
+	var mu sync.Mutex
+	present := []Mount{{Path: stick, Device: "/dev/sda1", FSType: "ext4"}}
+	mounts := func() []Mount {
+		mu.Lock()
+		defer mu.Unlock()
+		return append([]Mount(nil), present...)
+	}
+	dir := t.TempDir()
+	if err := SaveLocation(filepath.Join(dir, "etc", "battery.json"), Location{ID: id}); err != nil {
+		t.Fatal(err)
+	}
+	var logMu sync.Mutex
+	var logged []string
+	logf := func(f string, a ...any) {
+		logMu.Lock()
+		logged = append(logged, fmt.Sprintf(f, a...))
+		logMu.Unlock()
+	}
+	countLog := func(sub string) int {
+		logMu.Lock()
+		defer logMu.Unlock()
+		n := 0
+		for _, l := range logged {
+			if strings.Contains(l, sub) {
+				n++
+			}
+		}
+		return n
+	}
+
+	// no database on the stick: not present, and nothing begun there
+	s, err := Open(Config{AddonDir: dir, Log: logf, Mounts: mounts})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if h := s.Health(); h.State != "unavailable" || !strings.Contains(h.Error, "no stick with the UUID") || h.ByContent != "" {
+		t.Fatalf("health without a database: %+v", h)
+	}
+	if _, err := os.Stat(filepath.Join(stick, DefaultFolder)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("something was begun on the unreadable stick: %v", err)
+	}
+	s.UpsertDevice(Device{Interface: "HmIP-RF", Address: "A", Model: "HmIP-WRC2", FirstSeen: 1, LastSeen: 1})
+
+	// the database the stick held all along (written to it while blkid could still read it)
+	os.MkdirAll(filepath.Join(stick, DefaultFolder), 0o750)
+	seed, err := openFile(filepath.Join(stick, DefaultFolder, FileName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	seed.Close()
+	if !s.Retry() {
+		t.Fatalf("not opened: %+v", s.Health())
+	}
+	h := s.Health()
+	if h.State != "ok" || h.ByContent != stick || h.Path != filepath.Join(stick, DefaultFolder, FileName) || h.Pending != 0 {
+		t.Fatalf("health: %+v", h)
+	}
+	if countLog("cannot read the label or UUID of the stick at "+stick) != 1 {
+		t.Fatalf("log: %q", logged)
+	}
+	s.Retry() // open already: nothing more logged
+	if countLog("cannot read the label or UUID") != 1 {
+		t.Fatalf("logged twice: %q", logged)
+	}
+	var cur *Candidate
+	for _, c := range s.Candidates() {
+		if c.Path == stick {
+			c := c
+			cur = &c
+		}
+	}
+	if cur == nil || cur.ID != id || !cur.Current || !cur.ByContent || cur.Kind != "uuid" || cur.UUID != strings.TrimPrefix(id, prefixUUID) {
+		t.Fatalf("candidate: %+v", cur)
+	}
+	if d, _ := s.Devices(context.Background()); len(d) != 1 {
+		t.Fatalf("the waiting row was not written: %d", len(d))
+	}
+	s.Close()
+
+	// a second unreadable stick with a database: refused, logged once however often retried
+	os.MkdirAll(filepath.Join(other, DefaultFolder), 0o750)
+	os.WriteFile(filepath.Join(other, DefaultFolder, FileName+DeltaSuffix), nil, 0o640)
+	mu.Lock()
+	present = append(present, Mount{Path: other, Device: "/dev/sdb1", FSType: "vfat"})
+	mu.Unlock()
+	s2, err := Open(Config{AddonDir: dir, Log: logf, Mounts: mounts})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s2.Close()
+	s2.Retry()
+	s2.Retry()
+	if h := s2.Health(); h.State != "unavailable" || !strings.Contains(h.Error, "cannot tell which") {
+		t.Fatalf("two candidates: %+v", h)
+	}
+	if countLog("cannot tell which") != 1 {
+		t.Fatalf("the refusal was logged %d times: %q", countLog("cannot tell which"), logged)
+	}
+	for _, c := range s2.Candidates() {
+		if c.Current || c.ByContent {
+			t.Fatalf("a candidate is current although none is known: %+v", c)
+		}
+	}
+}
+
+// blkid: an empty answer is not asked again for a minute, an answer is never kept.
+func TestBlkidCached(t *testing.T) {
+	calls := 0
+	answer := [2]string{}
+	run := func(string) (string, string) { calls++; return answer[0], answer[1] }
+	t0 := time.Unix(1000, 0)
+	dev := "/dev/test-b38"
+	if l, u := blkidCached(dev, t0, run); l != "" || u != "" || calls != 1 {
+		t.Fatalf("first: %q %q %d", l, u, calls)
+	}
+	blkidCached(dev, t0.Add(30*time.Second), run)
+	if calls != 1 {
+		t.Fatalf("asked again within the minute: %d", calls)
+	}
+	answer = [2]string{"", "1A2B-3C4D"}
+	if _, u := blkidCached(dev, t0.Add(61*time.Second), run); u != "1A2B-3C4D" || calls != 2 {
+		t.Fatalf("after the minute: %q %d", u, calls)
+	}
+	blkidCached(dev, t0.Add(62*time.Second), run)
+	if calls != 3 {
+		t.Fatalf("an answer was kept: %d", calls)
+	}
+	if blkidTimeout < 10*time.Second {
+		t.Fatalf("blkid's timeout is %v", blkidTimeout)
 	}
 }

@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 )
@@ -212,13 +213,53 @@ func parseBlkid(out string) (label, uuid string) {
 	return label, uuid
 }
 
+// blkidTimeout bounds one blkid call: a stick that sleeps or a slow medium can take seconds to
+// answer its first read. blkidRetry is how long an empty answer stands before the device is
+// asked again: the store retries an absent location every 30 s and the settings page lists the
+// mounts on every load, and a device blkid cannot read is not asked at each of them.
+var (
+	blkidTimeout = 10 * time.Second
+	blkidRetry   = time.Minute
+)
+
+// blkidCache remembers the devices blkid could not read, and when. Only empty answers are
+// kept: a label or UUID read once could belong to another stick on the same device node a
+// minute later, and a stale one would take that stick for the database's.
+var blkidCache = struct {
+	sync.Mutex
+	failed map[string]time.Time
+}{failed: map[string]time.Time{}}
+
 // blkid asks the system's blkid for a device's label and UUID; "" where it cannot tell (no
-// blkid, no access to the device - a confined addon, a container).
+// blkid, no access to the device - a confined addon, a container). A device it could not read
+// is asked again after blkidRetry, not at once.
 func blkid(device string) (label, uuid string) {
+	return blkidCached(device, time.Now(), blkidRun)
+}
+
+func blkidCached(device string, now time.Time, run func(device string) (string, string)) (label, uuid string) {
+	blkidCache.Lock()
+	at, failed := blkidCache.failed[device]
+	blkidCache.Unlock()
+	if failed && now.Sub(at) < blkidRetry {
+		return "", ""
+	}
+	label, uuid = run(device)
+	blkidCache.Lock()
+	if label == "" && uuid == "" {
+		blkidCache.failed[device] = now
+	} else {
+		delete(blkidCache.failed, device)
+	}
+	blkidCache.Unlock()
+	return label, uuid
+}
+
+func blkidRun(device string) (label, uuid string) {
 	if !strings.HasPrefix(device, "/dev/") {
 		return "", ""
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), blkidTimeout)
 	defer cancel()
 	bin, err := exec.LookPath("blkid")
 	if err != nil {
@@ -314,28 +355,76 @@ var ErrNotPresent = errors.New("the storage location is not present")
 
 // Dir answers the directory the location names, or ErrNotPresent for a stick that is not there.
 func (l Location) Dir(addonDir string, mounts []Mount) (string, error) {
+	dir, _, err := l.Find(addonDir, mounts)
+	return dir, err
+}
+
+// Find answers the directory the location names and, when the stick was recognised by what it
+// holds rather than by its name, its mount (nil otherwise).
+//
+// A stick named by its label or UUID is found by that. Where the system cannot read either
+// (blkid in piVCCU's container answers nothing for some sticks), a mounted stick that tells
+// neither is taken for the location's stick when the location's folder on it holds this addon's
+// database - the file or its change log: an unidentifiable stick that carries the database is the
+// one it was written to. Such a stick never gets a new database, as for a usb-path: location,
+// and two of them that both hold one are refused, as nothing tells which is meant.
+func (l Location) Find(addonDir string, mounts []Mount) (string, *Mount, error) {
 	if err := l.Validate(); err != nil {
-		return "", err
+		return "", nil, err
 	}
 	if l.InBackup() {
-		return filepath.Join(addonDir, "var"), nil
+		return filepath.Join(addonDir, "var"), nil, nil
+	}
+	folder := l.Folder
+	if folder == "" {
+		folder = DefaultFolder
 	}
 	for _, m := range mounts {
 		if m.matches(l.ID) {
-			folder := l.Folder
-			if folder == "" {
-				folder = DefaultFolder
+			return filepath.Join(m.Path, filepath.FromSlash(folder)), nil, nil
+		}
+	}
+	if !strings.HasPrefix(l.ID, prefixPath) {
+		var found []Mount
+		for _, m := range mounts {
+			if m.Kind() != "path" {
+				continue // the system names this stick, and not as the location's
 			}
-			return filepath.Join(m.Path, filepath.FromSlash(folder)), nil
+			if holdsDatabase(filepath.Join(m.Path, filepath.FromSlash(folder))) {
+				found = append(found, m)
+			}
+		}
+		switch len(found) {
+		case 1:
+			m := found[0]
+			return filepath.Join(m.Path, filepath.FromSlash(folder)), &m, nil
+		case 0:
+		default:
+			paths := make([]string, len(found))
+			for i, m := range found {
+				paths[i] = m.Path
+			}
+			return "", nil, fmt.Errorf("%w: the system cannot read the label or UUID of the sticks at %s, and each holds a database in /%s - it cannot tell which is %s",
+				ErrNotPresent, strings.Join(paths, " and "), folder, l.Stick())
 		}
 	}
 	switch {
 	case strings.HasPrefix(l.ID, prefixUUID):
-		return "", fmt.Errorf("%w: no stick with the UUID %s is mounted", ErrNotPresent, strings.TrimPrefix(l.ID, prefixUUID))
+		return "", nil, fmt.Errorf("%w: no stick with the UUID %s is mounted", ErrNotPresent, strings.TrimPrefix(l.ID, prefixUUID))
 	case strings.HasPrefix(l.ID, prefixPath):
-		return "", fmt.Errorf("%w: no stick is mounted at %s", ErrNotPresent, strings.TrimPrefix(l.ID, prefixPath))
+		return "", nil, fmt.Errorf("%w: no stick is mounted at %s", ErrNotPresent, strings.TrimPrefix(l.ID, prefixPath))
 	}
-	return "", fmt.Errorf("%w: no stick labelled %q is mounted", ErrNotPresent, strings.TrimPrefix(l.ID, prefixLabel))
+	return "", nil, fmt.Errorf("%w: no stick labelled %q is mounted", ErrNotPresent, strings.TrimPrefix(l.ID, prefixLabel))
+}
+
+// holdsDatabase says whether a folder holds this addon's database file or its change log.
+func holdsDatabase(dir string) bool {
+	for _, name := range []string{FileName, FileName + DeltaSuffix} {
+		if st, err := os.Stat(filepath.Join(dir, name)); err == nil && st.Mode().IsRegular() {
+			return true
+		}
+	}
+	return false
 }
 
 // Resolve answers the database file's path.
@@ -441,6 +530,9 @@ type Candidate struct {
 	Reason     string `json:"reason,omitempty"`
 	InBackup   bool   `json:"in_backup"`
 	Current    bool   `json:"current"`
+	// ByContent: the system cannot read this stick's label or UUID, and it is the current
+	// location's stick because it holds the database there (ID is then the location's id).
+	ByContent bool `json:"by_content,omitempty"`
 }
 
 // Mounts lists the external media as the store sees them.
@@ -458,8 +550,23 @@ func (s *Store) Candidates() []Candidate {
 	if free, total, err := space(userfs); err == nil {
 		out[0].FreeBytes, out[0].TotalBytes = free, total
 	}
-	for _, m := range s.cfg.Mounts() {
+	mounts := s.cfg.Mounts()
+	var byContent *Mount
+	if !cur.InBackup() {
+		_, byContent, _ = cur.Find(s.cfg.AddonDir, mounts)
+	}
+	for _, m := range mounts {
 		c := Candidate{ID: m.ID(), Name: m.Label, Kind: m.Kind(), UUID: m.UUID, Path: m.Path, Allowed: true, Current: m.matches(cur.ID)}
+		if byContent != nil && byContent.Path == m.Path {
+			// the stick of the current location, recognised by its database: offered under the
+			// location's own id, so the page shows it as the current one
+			c.ID, c.Current, c.ByContent = cur.ID, true, true
+			if strings.HasPrefix(cur.ID, prefixUUID) {
+				c.Kind, c.UUID = "uuid", strings.TrimPrefix(cur.ID, prefixUUID)
+			} else {
+				c.Kind, c.Name = "label", strings.TrimPrefix(cur.ID, prefixLabel)
+			}
+		}
 		if m.ReadOnly {
 			c.Allowed, c.Reason = false, "read-only"
 		}
@@ -652,7 +759,7 @@ func (s *Store) Move(ctx context.Context, target Location, keepOld bool, hooks *
 		s.mu.Unlock()
 		return fmt.Errorf("opening the moved database: %w (the old one stays in use)", oerr)
 	}
-	s.db, s.path, s.loc, s.err = newDB, newPath, target, nil
+	s.db, s.path, s.loc, s.err, s.byContent = newDB, newPath, target, nil, ""
 	s.mu.Unlock()
 	s.logf("store: moved to %s (%s)", newPath, target)
 

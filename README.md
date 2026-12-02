@@ -348,7 +348,8 @@ sich aus anderswo eine neue Datenbank.
 Die Einstellungen sind `storage`, `write_interval` (Minuten) und `backup_copy_days` in
 `/usr/local/addons/battery/etc/battery.json`
 (`{"storage": {"location": "usb:<label>", "folder": "battery"}, "write_interval": 360}`; ein Stick ohne
-Namen steht dort als `usb-uuid:<uuid>` oder `usb-path:/media/usb<N>`); die Einzelheiten stehen in
+Namen steht dort als `usb-uuid:<uuid>` oder `usb-path:/media/usb<N>`). Kann das System Namen oder UUID eines
+Sticks nicht lesen (piVCCU, bei manchen Sticks), erkennt das Addon seinen Stick an der Datenbank im gewählten Ordner darauf; die Einzelheiten stehen in
 [docs/storage.md](docs/storage.md).
 
 ### Deinstallation

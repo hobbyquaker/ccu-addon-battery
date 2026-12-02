@@ -203,6 +203,7 @@
             <dd>
                 {locationName(health.location.location)}
                 {#if health.location.folder}<span class="st-mono"> /{health.location.folder}</span>{/if}
+                {#if health.by_content}<div class="kit-muted" data-testid="storage-by-content">{kit.t('storage.byContent', {path: health.by_content})}</div>{/if}
             </dd>
             <dt>{kit.t('storage.path')}</dt>
             <dd class="st-mono">{health.path || '–'}</dd>

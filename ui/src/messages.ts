@@ -140,6 +140,10 @@ export const MESSAGES: Catalogue = {
     'storage.candidate.userfs': {de: 'Benutzerpartition (Standard)', en: 'User partition (default)'},
     'storage.candidate.usb': {de: 'USB-Stick „{label}“', en: 'USB stick “{label}”'},
     'storage.candidate.usbUuid': {de: 'USB-Stick ohne Namen (UUID {uuid})', en: 'USB stick without a label (UUID {uuid})'},
+    'storage.byContent': {
+        de: 'Name und UUID des Sticks sind nicht lesbar; das Addon hat ihn an der Datenbank darauf erkannt ({path}).',
+        en: "The stick's label and UUID cannot be read; the addon recognised it by the database on it ({path}).",
+    },
     'storage.candidate.usbPath': {de: 'USB-Stick ohne Namen ({path})', en: 'USB stick without a label ({path})'},
     'storage.candidate.pathNote': {
         de: 'Das System nennt für diesen Stick weder Namen noch UUID; das Addon erkennt ihn deshalb an der Stelle, an der er eingebunden ist ({path}). Steckt dort später ein anderer Stick, legt das Addon auf ihm nichts an und wartet, bis der Stick mit der Datenbank zurück ist.',

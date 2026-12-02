@@ -325,7 +325,8 @@ somewhere else on its own.
 The settings are `storage`, `write_interval` (minutes) and `backup_copy_days` in
 `/usr/local/addons/battery/etc/battery.json`
 (`{"storage": {"location": "usb:<label>", "folder": "battery"}, "write_interval": 360}`; a stick without a
-label is `usb-uuid:<uuid>` or `usb-path:/media/usb<N>` there); the details are in
+label is `usb-uuid:<uuid>` or `usb-path:/media/usb<N>` there). Where the system cannot read a stick's label
+or UUID (piVCCU, for some sticks), the addon recognises its stick by the database in the chosen folder on it; the details are in
 [docs/storage.md](docs/storage.md).
 
 ### Uninstall

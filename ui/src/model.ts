@@ -286,6 +286,8 @@ export interface StorageHealth {
     /** The setting's choices and default, in minutes. */
     interval_choices?: number[];
     interval_default?: number;
+    /** The mount point of the stick, when the system cannot read its label or UUID and it was recognised by the database it holds. */
+    by_content?: string;
 }
 
 /** The database's part in the system backup (GET storage → backup). */
@@ -314,6 +316,8 @@ export interface Candidate {
     reason?: string;
     in_backup: boolean;
     current: boolean;
+    /** The current location's stick, recognised by its database (its label and UUID cannot be read). */
+    by_content?: boolean;
 }
 
 /** Whether a storage location id names a USB stick (anything but the user partition). */

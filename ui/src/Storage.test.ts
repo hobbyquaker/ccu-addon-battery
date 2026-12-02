@@ -46,7 +46,7 @@ const CANDIDATES: Candidate[] = [
 
 let moves: string[] = [];
 
-function serve(moveAnswer: {status: number; body: unknown}) {
+function serve(moveAnswer: {status: number; body: unknown}, storage: {health: StorageHealth; candidates: Candidate[]} = {health, candidates: CANDIDATES}) {
     moves = [];
     vi.stubGlobal(
         'fetch',
@@ -54,7 +54,7 @@ function serve(moveAnswer: {status: number; body: unknown}) {
             const u = String(url);
             let status = 200;
             let body: unknown = {};
-            if (u.endsWith('/storage')) body = {health, candidates: CANDIDATES};
+            if (u.endsWith('/storage')) body = storage;
             else if (u.endsWith('/storage/check')) body = {ok: true, path: '/media/usb3/battery/battery.db'};
             else if (u.endsWith('/storage/move')) {
                 moves.push(String(init?.body));
@@ -102,6 +102,35 @@ describe('the Database tab: USB sticks', () => {
         expect((await screen.findByTestId('storage-path-note')).textContent).toContain('/media/usb3');
         // the folder field belongs to every stick
         expect(screen.getByLabelText('Folder on the stick')).toBeTruthy();
+    });
+
+    it('shows a stick whose UUID cannot be read, recognised by its database, as the current location', async () => {
+        const onStick = {
+            ...health,
+            path: '/media/usb1/battery/battery.db',
+            location: {location: 'usb-uuid:1c1f4ae7-d45c-46c8-b404-851149014dee'},
+            in_backup: false,
+            by_content: '/media/usb1',
+        } as StorageHealth;
+        const candidates = [
+            {...CANDIDATES[0]!, current: false},
+            stick({id: 'usb-uuid:1c1f4ae7-d45c-46c8-b404-851149014dee', kind: 'uuid', uuid: '1c1f4ae7-d45c-46c8-b404-851149014dee', path: '/media/usb1', current: true, by_content: true}),
+        ];
+        serve({status: 200, body: {ok: true, storage: onStick}}, {health: onStick, candidates});
+        render(Storage, {active: true, path: ''});
+        const note = await screen.findByTestId('storage-by-content');
+        expect(note.textContent).toBe("The stick's label and UUID cannot be read; the addon recognised it by the database on it (/media/usb1).");
+        expect(screen.getAllByText('USB stick without a label (UUID 1c1f4ae7-d45c-46c8-b404-851149014dee)', {exact: false}).length).toBeGreaterThan(0);
+        expect(screen.queryByText(/is not present/)).toBeNull();
+        const select = screen.getByTestId('storage-target') as HTMLSelectElement;
+        expect(select.value).toBe('usb-uuid:1c1f4ae7-d45c-46c8-b404-851149014dee');
+    });
+
+    it('says nothing of the kind for a stick the system names', async () => {
+        serve({status: 200, body: {ok: true, storage: health}});
+        render(Storage, {active: true, path: ''});
+        await screen.findByTestId('storage-target');
+        expect(screen.queryByTestId('storage-by-content')).toBeNull();
     });
 
     it('keeps the reason on the page when a move fails', async () => {

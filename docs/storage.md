@@ -168,7 +168,18 @@ a label (until 1.3.0 a stick without one could not, and on a system without `/de
 that was every stick). A stick known only by its mount point gets one extra rule, because any stick
 plugged in there would pass for it: when the database file is missing on it, the addon takes it for
 another stick, begins no database there and waits - the store is unavailable as for a stick that is
-away - until the stick with the database is back. The manifest declares the group
+away - until the stick with the database is back.
+
+A stick named by its label or UUID whose label and UUID the system cannot read at the moment
+(piVCCU's container has no udev, and `blkid` there cannot read every stick, or a sleeping stick
+does not answer in time) is still found: a mounted stick that tells neither label nor UUID is
+taken for the location's stick when the location's folder on it holds the addon's database -
+`battery.db` or its change log `battery.db-delta`. The journal names the mount and the reason once,
+the health carries the mount point as `by_content`, and the settings page says that the stick was
+recognised by its database. No database is ever begun on such a stick, and when two such sticks
+both hold one, the addon refuses with an error that names both mount points rather than guess.
+`blkid` gets 10 s per device; a device it could not read is asked again after a minute, not at
+every retry. The manifest declares the group
 `usbstorage` and the path `/media`, which is what a confined addon needs to write a stick (the
 handbook, chapter 11); without them the sticks are read-only to the addon and the check says so.
 
@@ -260,7 +271,8 @@ A stick with the database is pulled, or a user deletes the file:
   file still accepts writes through the open handle and nothing of that would ever be read again)
   and fails; the store is **degraded**: the queue is kept, the health says why, the page shows a
   banner, the journal has one line;
-- at the next start, a location that is not present (no stick with that label or UUID, nothing
+- at the next start, a location that is not present (no stick with that label or UUID and none
+  that tells neither but holds the database, nothing
   mounted at that mount point, or - for a stick known by its mount point - a stick without the
   database) leaves the store
   **unavailable**: reports are queued in RAM, the page says so, and every 30 s the addon looks
