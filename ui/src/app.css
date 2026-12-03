@@ -801,3 +801,60 @@ button.bat-link.bat-truncate {
     width: auto;
     padding: 2px 10px;
 }
+
+/* A control that takes this sheet's padding is as high as its text needs. occulite-ui's .hmm-input
+   and .hmm-select are 24 px high with 2 px of padding; with 4 px the line no longer fitted and a
+   select cut its text at the bottom. */
+.bat-form select,
+.bat-form input[type='text'],
+.bat-form input[type='number'],
+.bat-form input[type='datetime-local'],
+.bat-slot-row select,
+.bat-count-input {
+    box-sizing: border-box;
+    height: auto;
+    min-height: 28px;
+    line-height: 1.3;
+}
+
+/* the devices of a battery size on the shopping list: the names wrap inside the card, a long
+   single name breaks, and the column keeps a readable width on a phone */
+.bat-devices-cell {
+    min-width: 9em;
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
+
+/* on a phone the four figures keep one line and the devices get the full width below them:
+   beside them the names had a column a word wide */
+@media (max-width: 560px) {
+    .bat-shopping tr {
+        display: grid;
+        grid-template-columns: minmax(3.5em, 1fr) minmax(5.5em, 1fr) 6.5em minmax(5em, 1fr);
+        align-items: center;
+        border-bottom: 1px solid var(--hmm-border-muted, #8882);
+    }
+
+    .bat-shopping th,
+    .bat-shopping td {
+        border-bottom: 0;
+    }
+
+    .bat-shopping th:last-child {
+        display: none;
+    }
+
+    .bat-shopping .bat-devices-cell {
+        grid-column: 1 / -1;
+        padding-top: 0;
+        color: var(--hmm-fg-muted, #888);
+    }
+}
+
+/* five tabs are wider than a small phone: the tab strip scrolls in itself, not the page */
+.bat-header .hmm-tabs {
+    min-width: 0;
+    max-width: 100%;
+    overflow-x: auto;
+    scrollbar-width: thin;
+}

@@ -167,20 +167,22 @@
             {#if items.length === 0}
                 <p class="bat-empty">{t('shopping.nothing', {days})}</p>
             {:else}
-                <table class="bat-plain">
-                    <thead><tr><th>{t('change.type')}</th><th>{t('shopping.needed')}</th><th>{t('shopping.stock')}</th><th>{t('shopping.buy')}</th><th>{t('Devices')}</th></tr></thead>
-                    <tbody>
-                        {#each items as it (it.type)}
-                            <tr>
-                                <td>{it.type}</td>
-                                <td class="bat-num">{it.needed}</td>
-                                <td><input class="hmm-input bat-stock-input" type="number" min="0" max="10000" bind:value={stock[it.type]} oninput={() => (it.buy = Math.max(0, it.needed - (stock[it.type] ?? 0)))} /></td>
-                                <td class="bat-num"><strong>{it.buy}</strong></td>
-                                <td class="bat-truncate">{it.devices.join(', ')}</td>
-                            </tr>
-                        {/each}
-                    </tbody>
-                </table>
+                <div class="bat-table-scroll">
+                    <table class="bat-plain bat-shopping">
+                        <thead><tr><th>{t('change.type')}</th><th>{t('shopping.needed')}</th><th>{t('shopping.stock')}</th><th>{t('shopping.buy')}</th><th>{t('Devices')}</th></tr></thead>
+                        <tbody>
+                            {#each items as it (it.type)}
+                                <tr>
+                                    <td>{it.type}</td>
+                                    <td class="bat-num">{it.needed}</td>
+                                    <td><input class="hmm-input bat-stock-input" type="number" min="0" max="10000" bind:value={stock[it.type]} oninput={() => (it.buy = Math.max(0, it.needed - (stock[it.type] ?? 0)))} /></td>
+                                    <td class="bat-num"><strong>{it.buy}</strong></td>
+                                    <td class="bat-devices-cell">{it.devices.join(', ')}</td>
+                                </tr>
+                            {/each}
+                        </tbody>
+                    </table>
+                </div>
                 <p class="bat-muted">{listText ? t('shopping.summary', {list: listText}) : t('shopping.covered')}</p>
             {/if}
             <div class="bat-actions">
@@ -196,22 +198,24 @@
             {#if types.length === 0}
                 <p class="bat-empty">{t('kinds.none')}</p>
             {:else}
-                <table class="bat-plain bat-kinds">
-                    <thead><tr><th>{t('kinds.size')}</th><th>{t('change.vendor')}</th><th>{t('change.product')}</th><th>{t('change.price')} <span class="bat-muted">(€ {t('change.price.each')})</span></th><th></th></tr></thead>
-                    <tbody>
-                        {#each types as ty (ty)}
-                            {#if kinds[ty]}
-                                <tr data-testid="kind-{ty}">
-                                    <td>{ty}</td>
-                                    <td><input class="hmm-input" type="text" maxlength="80" list="bat-kind-vendors" autocomplete="off" aria-label="{ty}: {t('change.vendor')}" placeholder={t('change.vendor.example')} bind:value={kinds[ty].vendor} onchange={() => loadProducts(kinds[ty]?.vendor ?? "")} /></td>
-                                    <td><input class="hmm-input" type="text" maxlength="80" list="bat-kind-products-{ty}" autocomplete="off" aria-label="{ty}: {t('change.product')}" bind:value={kinds[ty].product} /></td>
-                                    <td><input class="hmm-input bat-price-input" type="text" inputmode="decimal" maxlength="10" aria-label="{ty}: {t('change.price')}" placeholder={lang === 'de' ? '0,45' : '0.45'} bind:value={kinds[ty].price} aria-invalid={kindPrices[ty] !== undefined && (Number.isNaN(kindPrices[ty]) || (kindPrices[ty] as number) > 100000)} /></td>
-                                    <td><button type="button" class="bat-kind-clear" aria-label={t('kinds.clear.label', {type: ty})} disabled={!kinds[ty].vendor && !kinds[ty].product && !kinds[ty].price} onclick={() => clearKind(ty)}>{t('kinds.clear')}</button></td>
-                                </tr>
-                            {/if}
-                        {/each}
-                    </tbody>
-                </table>
+                <div class="bat-table-scroll">
+                    <table class="bat-plain bat-kinds">
+                        <thead><tr><th>{t('kinds.size')}</th><th>{t('change.vendor')}</th><th>{t('change.product')}</th><th>{t('change.price')} <span class="bat-muted">(€ {t('change.price.each')})</span></th><th></th></tr></thead>
+                        <tbody>
+                            {#each types as ty (ty)}
+                                {#if kinds[ty]}
+                                    <tr data-testid="kind-{ty}">
+                                        <td>{ty}</td>
+                                        <td><input class="hmm-input" type="text" maxlength="80" list="bat-kind-vendors" autocomplete="off" aria-label="{ty}: {t('change.vendor')}" placeholder={t('change.vendor.example')} bind:value={kinds[ty].vendor} onchange={() => loadProducts(kinds[ty]?.vendor ?? "")} /></td>
+                                        <td><input class="hmm-input" type="text" maxlength="80" list="bat-kind-products-{ty}" autocomplete="off" aria-label="{ty}: {t('change.product')}" bind:value={kinds[ty].product} /></td>
+                                        <td><input class="hmm-input bat-price-input" type="text" inputmode="decimal" maxlength="10" aria-label="{ty}: {t('change.price')}" placeholder={lang === 'de' ? '0,45' : '0.45'} bind:value={kinds[ty].price} aria-invalid={kindPrices[ty] !== undefined && (Number.isNaN(kindPrices[ty]) || (kindPrices[ty] as number) > 100000)} /></td>
+                                        <td><button type="button" class="bat-kind-clear" aria-label={t('kinds.clear.label', {type: ty})} disabled={!kinds[ty].vendor && !kinds[ty].product && !kinds[ty].price} onclick={() => clearKind(ty)}>{t('kinds.clear')}</button></td>
+                                    </tr>
+                                {/if}
+                            {/each}
+                        </tbody>
+                    </table>
+                </div>
                 <datalist id="bat-kind-vendors">
                     {#each vendors as v (v)}<option value={v}></option>{/each}
                 </datalist>
@@ -232,20 +236,22 @@
             {#if devices.length === 0}
                 <p class="bat-empty">{t('shopping.due.none')}</p>
             {:else}
-                <table class="bat-plain">
-                    <thead><tr><th></th><th>{t('Name')}</th><th>{t('Model')}</th><th>{t('Batteries')}</th><th>{t('forecast.column')}</th></tr></thead>
-                    <tbody>
-                        {#each devices as d (d.interface + '.' + d.address)}
-                            <tr>
-                                <td><DevicePicture model={d.model} src={d.image} size={20} /></td>
-                                <td><button type="button" class="bat-link" onclick={() => onopen?.(`${d.interface}.${d.address}`)}>{d.name || d.address}</button></td>
-                                <td>{d.model}</td>
-                                <td>{describeSlots(d.slots) || '–'}</td>
-                                <td><span class="bat-pill fc-{d.forecast.state}" title={basisText(d)}>{stateText(d)}</span></td>
-                            </tr>
-                        {/each}
-                    </tbody>
-                </table>
+                <div class="bat-table-scroll">
+                    <table class="bat-plain">
+                        <thead><tr><th></th><th>{t('Name')}</th><th>{t('Model')}</th><th>{t('Batteries')}</th><th>{t('forecast.column')}</th></tr></thead>
+                        <tbody>
+                            {#each devices as d (d.interface + '.' + d.address)}
+                                <tr>
+                                    <td><DevicePicture model={d.model} src={d.image} size={20} /></td>
+                                    <td><button type="button" class="bat-link" onclick={() => onopen?.(`${d.interface}.${d.address}`)}>{d.name || d.address}</button></td>
+                                    <td>{d.model}</td>
+                                    <td>{describeSlots(d.slots) || '–'}</td>
+                                    <td><span class="bat-pill fc-{d.forecast.state}" title={basisText(d)}>{stateText(d)}</span></td>
+                                </tr>
+                            {/each}
+                        </tbody>
+                    </table>
+                </div>
             {/if}
         </section>
     </div>
