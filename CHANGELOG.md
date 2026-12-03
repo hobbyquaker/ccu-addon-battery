@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.7.2] - 2026-12-03
+
+- **The shopping list stays inside its card.** On the *Einkauf* (Shopping) tab the *Geräte* (Devices) column
+  wrote all devices of a battery size in one line, so with many devices the table ran out of its card and past
+  the screen. The device names wrap now; on a phone they stand below the row's figures, with the full width.
+  (reported by Slice in the homematic-forum)
+- **Selects and inputs show their text in full.** The *Zeitraum* (Period) select of the shopping list cut its
+  text at the bottom. It, the comparison select on the *Batterien* (Batteries) tab and the fields of the change
+  dialog and the battery editor are now as high as their text needs. (reported by Slice in the homematic-forum)
+- **Narrow screens:** a table that is wider than its card scrolls inside the card, and the tab strip scrolls in
+  itself on a small phone; the page no longer scrolls sideways.
+
 ## [1.7.1] - 2026-12-02
 
 - **piVCCU: a stick whose UUID cannot be read is found again.** On piVCCU3, after the update to 1.7.0 the
