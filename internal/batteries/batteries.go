@@ -233,6 +233,14 @@ type Profile struct {
 	TablePower string `json:"table_power,omitempty"`
 	// Preset is the preset the slots come from ("" when none, or a layer above set its own slots).
 	Preset string `json:"preset,omitempty"`
+	// LowSource says where Low comes from ("" without a Low): device - the LOW_BAT_LIMIT set on
+	// the device itself (Seen.LowBatLimit) -, table - the table's LOW_BAT_LIMIT default of the
+	// model, or count x per-cell of the slots' chemistry -, or override - the user's own slots or
+	// chemistry in the addon, whose levels are count x per-cell.
+	LowSource string `json:"low_source,omitempty"`
+	// LowTable is what the table would give for Low, when the device's own setting differs from
+	// it (LowSource device; 0 otherwise).
+	LowTable float64 `json:"low_table,omitempty"`
 }
 
 // Detects says whether the detector runs for the device at all: not for mains, bus, host or
@@ -262,6 +270,11 @@ type Seen struct {
 	// on its supply by its voltage (SupplyMinV held, or OPERATING_VOLTAGE_STATUS OVERFLOW). It
 	// makes such a profile external, unless an override named the power.
 	OnSupply bool
+	// LowBatLimit is the LOW_BAT_LIMIT set on the device (its MASTER paramset, read by the
+	// recorder; 0: not known, or the device has none). It is the level at which the device
+	// itself reports a low battery, so it wins over the table's default - but not over the
+	// user's own slots or chemistry in the addon.
+	LowBatLimit float64
 }
 
 // SupplyMinV is the voltage from which a battery-or-dc device is on its power supply: above what
@@ -307,6 +320,9 @@ func (t *Table) ResolveSeen(model string, modelOv, devOv *Override, seen Seen) P
 	// presetFit: a preset whose pack has the row's voltage (2x AA for 2x AAA) keeps the device's
 	// own levels (LOW_BAT_LIMIT, the row's fresh level), unless a layer changed slots or chemistry
 	presetFit := false
+	// levels: a layer changed what the pack levels are computed from (slots, chemistry, a preset
+	// of another voltage) - the device's limits were for its own cells, so they no longer apply
+	levels := false
 	lifeFactor := 1.0
 	for _, o := range []*Override{modelOv, devOv} {
 		if o == nil {
@@ -319,6 +335,7 @@ func (t *Table) ResolveSeen(model string, modelOv, devOv *Override, seen Seen) P
 				lifeFactor = pr.LifeFactor
 			}
 			presetFit = rowNominal > 0 && math.Abs(t.nominal(pr.Slots)-rowNominal) < 1e-9
+			levels = !presetFit
 			if !presetFit {
 				fresh = 0
 			}
@@ -328,7 +345,7 @@ func (t *Table) ResolveSeen(model string, modelOv, devOv *Override, seen Seen) P
 		}
 		if len(o.Slots) > 0 {
 			p.Slots, changed = append([]Slot{}, o.Slots...), true
-			p.Preset, lifeFactor, presetFit = "", 1, false
+			p.Preset, lifeFactor, presetFit, levels = "", 1, false, true
 			fresh = 0 // the row's own fresh level was for its own slots
 		}
 		chem := o.Chemistry
@@ -339,7 +356,7 @@ func (t *Table) ResolveSeen(model string, modelOv, devOv *Override, seen Seen) P
 			for i := range p.Slots {
 				p.Slots[i].Chemistry = chem
 			}
-			fresh, changed, presetFit = 0, true, false
+			fresh, changed, presetFit, levels = 0, true, false, true
 		}
 		if o.Outdoor != nil {
 			p.Outdoor, changed = *o.Outdoor, true
@@ -389,8 +406,22 @@ func (t *Table) ResolveSeen(model string, modelOv, devOv *Override, seen Seen) P
 		if fresh > 0 {
 			p.Fresh = fresh
 		}
-		if lowLimit > 0 && (!changed || presetFit) {
-			p.Low = lowLimit
+		// the low level: the user's own slots or chemistry (count x per-cell) > the LOW_BAT_LIMIT
+		// set on the device > the table's default for the model > count x per-cell
+		switch {
+		case levels:
+			p.LowSource = "override"
+		default:
+			p.LowSource = "table"
+			if lowLimit > 0 {
+				p.Low = lowLimit
+			}
+			if seen.LowBatLimit > 0 {
+				if math.Abs(seen.LowBatLimit-p.Low) > 1e-9 {
+					p.LowTable = p.Low
+				}
+				p.Low, p.LowSource = round2(seen.LowBatLimit), "device"
+			}
 		}
 		if p.Outdoor {
 			p.Step = round2(p.Step + 0.1)

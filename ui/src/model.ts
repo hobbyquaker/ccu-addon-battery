@@ -56,6 +56,10 @@ export interface Profile {
     table_power?: string;
     /** The preset the slots come from (the table stand), absent otherwise. */
     preset?: string;
+    /** Where `low` comes from: set on the device (its LOW_BAT_LIMIT), the battery table, or the user's own slots or chemistry. */
+    low_source?: 'device' | 'table' | 'override';
+    /** The battery table's low level, when the device's own setting differs from it. */
+    low_table?: number;
 }
 
 export interface Evidence {

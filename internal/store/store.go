@@ -715,6 +715,11 @@ type Device struct {
 	// found on its supply by its voltage, since when (Unix ms; 0: on its batteries). Kept in the
 	// meta table (SupplyKey), never written by UpsertDevice.
 	OnSupply int64 `json:"on_supply,omitempty"`
+	// LowBatLimit is the LOW_BAT_LIMIT set on the device (its MASTER paramset; 0: not known or
+	// none), LowBatLimitAt since when the addon knows that value (Unix ms). Kept in the meta
+	// table (LowBatLimitKey), never written by UpsertDevice.
+	LowBatLimit   float64 `json:"low_bat_limit,omitempty"`
+	LowBatLimitAt int64   `json:"low_bat_limit_at,omitempty"`
 }
 
 // Current is one row of current: the last values of a device.
@@ -922,12 +927,79 @@ func (s *Store) Devices(ctx context.Context) ([]Device, error) {
 	if err != nil {
 		return nil, err
 	}
+	lim, err := s.LowBatLimits(ctx)
+	if err != nil {
+		return nil, err
+	}
 	for i := range out {
 		k := out[i].Interface + "." + out[i].Address
 		_, out[i].Ignored = ign[k]
 		out[i].OnSupply = sup[k]
+		if l, ok := lim[k]; ok {
+			out[i].LowBatLimit, out[i].LowBatLimitAt = l.Value, l.At
+		}
 	}
 	return out, nil
+}
+
+// LowBatLimitKey is the meta key of the LOW_BAT_LIMIT set on a device; its value is JSON,
+// LowBatLimit. A row in meta like IgnoredKey: no migration, and an older version reads the
+// database as before.
+func LowBatLimitKey(iface, address string) string { return "lowbatlimit/" + iface + "/" + address }
+
+// LowBatLimit is the LOW_BAT_LIMIT read from a device: the value in volts and since when the
+// addon knows it (Unix ms); Source is where it was read ("device": the device's MASTER paramset).
+type LowBatLimit struct {
+	Value  float64 `json:"value"`
+	At     int64   `json:"at"`
+	Source string  `json:"source"`
+}
+
+// LowBatLimits answers the LOW_BAT_LIMIT values known, by interface + "." + address.
+func (s *Store) LowBatLimits(ctx context.Context) (map[string]LowBatLimit, error) {
+	db, err := s.reader()
+	if err != nil {
+		return nil, err
+	}
+	const prefix = "lowbatlimit/"
+	rows, err := db.QueryContext(ctx, `SELECT key, value FROM meta WHERE key LIKE ?`, prefix+"%")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]LowBatLimit{}
+	for rows.Next() {
+		var k, v string
+		if err := rows.Scan(&k, &v); err != nil {
+			return nil, err
+		}
+		iface, address, ok := strings.Cut(strings.TrimPrefix(k, prefix), "/")
+		var l LowBatLimit
+		if !ok || json.Unmarshal([]byte(v), &l) != nil || l.Value <= 0 {
+			continue
+		}
+		out[iface+"."+address] = l
+	}
+	return out, rows.Err()
+}
+
+// PutLowBatLimit queues the LOW_BAT_LIMIT of a device with the device rows (nil: the device has
+// none, the row goes); WriteDevices or the write interval writes it. The caller queues only a
+// value that changed: the SD card is not written for a re-read that found the same value.
+func (s *Store) PutLowBatLimit(iface, address string, l *LowBatLimit) {
+	key := LowBatLimitKey(iface, address)
+	s.enqueue("l/"+iface+"/"+address, func(tx *sql.Tx) error {
+		if l == nil {
+			_, err := tx.Exec(`DELETE FROM meta WHERE key = ?`, key)
+			return err
+		}
+		b, err := json.Marshal(l)
+		if err != nil {
+			return err
+		}
+		_, err = tx.Exec(`INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`, key, string(b))
+		return err
+	})
 }
 
 // IgnoredKey is the meta key that marks a device as not monitored; its value is when the user

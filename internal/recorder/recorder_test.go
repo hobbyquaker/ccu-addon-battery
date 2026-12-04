@@ -162,7 +162,8 @@ func TestLearnSeedRecord(t *testing.T) {
 		t.Fatal("VirtualDevices and BidCos-Wired are never recorded")
 	}
 	for _, c := range s.Calls {
-		if strings.Contains(c, "BidCos-RF getParamset") && !strings.Contains(c, "RTDN:0") {
+		// (RT-DN's MASTER is its LOW_BAT_LIMIT, from rfd's cache as well)
+		if strings.Contains(c, "BidCos-RF getParamset") && !strings.Contains(c, "RTDN:0") && !strings.Contains(c, "RTDN MASTER") {
 			t.Fatalf("a BidCos value was read that the state store had: %v", s.Calls)
 		}
 		if strings.HasPrefix(c, "VirtualDevices ") || strings.HasPrefix(c, "BidCos-Wired ") {

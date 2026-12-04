@@ -334,3 +334,50 @@ func TestTableStandPreset(t *testing.T) {
 		}
 	}
 }
+
+// The low level: the user's own slots or chemistry > the LOW_BAT_LIMIT set on the device > the
+// table's default for the model > count x per-cell of the slots' chemistry.
+func TestLowSource(t *testing.T) {
+	tb := Shipped()
+	tr := true
+	nimh := &Override{Chemistry: "nimh"}
+	cases := []struct {
+		name     string
+		model    string
+		mOv, dOv *Override
+		limit    float64
+		low      float64
+		source   string
+		table    float64
+	}{
+		// the forum's case: a motion detector whose default 2.4 V was set to 2.1 V
+		{"table default", "HmIP-SMI55", nil, nil, 0, 2.4, "table", 0},
+		{"set on the device", "HmIP-SMI55", nil, nil, 2.1, 2.1, "device", 2.4},
+		{"set on the device, same as the table", "HmIP-SMI55", nil, nil, 2.4, 2.4, "device", 0},
+		{"rounded to 10 mV", "HmIP-SMI55", nil, nil, 2.1000001, 2.1, "device", 2.4},
+		{"own chemistry wins over the device", "HmIP-SMI55", nil, nimh, 2.1, 2.2, "override", 0},
+		{"own slots win over the device", "HmIP-SMI55", nil, &Override{Slots: []Slot{{Count: 3, Type: "AAA"}}}, 2.1, 3.3, "override", 0},
+		{"own slots for every device of the model", "HmIP-SMI55", &Override{Slots: []Slot{{Count: 3, Type: "AAA"}}}, nil, 2.1, 3.3, "override", 0},
+		{"rechargeable", "HmIP-SMI55", nil, &Override{Rechargeable: &tr}, 2.1, 2.2, "override", 0},
+		{"outdoor only keeps the device's level", "HmIP-SMI55", nil, &Override{Outdoor: &tr}, 2.1, 2.1, "device", 2.4},
+		{"outdoor only keeps the table's level", "HmIP-SMI55", nil, &Override{Outdoor: &tr}, 0, 2.4, "table", 0},
+		{"the table stand keeps the device's level", "HmIP-SMI55", nil, &Override{Preset: "eq3-table-stand"}, 2.1, 2.1, "device", 2.4},
+		{"a row without a default: count x per-cell", "HmIP-SMI55-2", nil, nil, 0, 2.2, "table", 0},
+		{"a row without a default, set on the device", "HmIP-SMI55-2", nil, nil, 2.0, 2.0, "device", 2.2},
+		{"a BidCos thermostat", "HM-CC-RT-DN", nil, nil, 2.3, 2.3, "device", 2.1},
+		{"mains: no level", "HmIP-BSM", nil, nil, 2.1, 0, "", 0},
+	}
+	for _, c := range cases {
+		p := tb.ResolveSeen(c.model, c.mOv, c.dOv, Seen{LowBatLimit: c.limit})
+		if p.Low != c.low || p.LowSource != c.source || p.LowTable != c.table {
+			t.Errorf("%s: low %v (%q, table %v), want %v (%q, table %v)", c.name, p.Low, p.LowSource, p.LowTable, c.low, c.source, c.table)
+		}
+	}
+	// a model the table lacks: the guess's level, or the device's
+	if p := tb.ResolveSeen("HB-NEW", nil, nil, Seen{MaxV: 2.9}); p.Low != 2.2 || p.LowSource != "table" {
+		t.Errorf("guess: %+v", p)
+	}
+	if p := tb.ResolveSeen("HB-NEW", nil, nil, Seen{MaxV: 2.9, LowBatLimit: 2.35}); p.Low != 2.35 || p.LowSource != "device" || p.LowTable != 2.2 {
+		t.Errorf("guess with a limit: %+v", p)
+	}
+}

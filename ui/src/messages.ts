@@ -244,6 +244,22 @@ export const MESSAGES: Catalogue = {
         en: 'Battery low although the current life is well below the usual – a battery-hungry device?',
     },
     'detail.levels': {de: 'Frisch / leer', en: 'Fresh / low'},
+    'low.origin.device': {de: 'leer: am Gerät eingestellt', en: 'low: set on the device'},
+    'low.origin.table': {de: 'leer: aus der Batterietabelle', en: 'low: from the battery table'},
+    'low.origin.override': {de: 'leer: eigene Einstellung', en: 'low: your own setting'},
+    'low.origin.tableValue': {de: 'Batterietabelle {v}', en: 'battery table {v}'},
+    'low.origin.device.title': {
+        de: 'Die Leer-Schwelle ist am Gerät eingestellt (Low-Bat.-Schwelle im Wartungskanal, LOW_BAT_LIMIT) und gilt vor dem Wert der Batterietabelle.',
+        en: 'The low level is set on the device (LOW_BAT_LIMIT on its maintenance channel) and takes precedence over the battery table.',
+    },
+    'low.origin.table.title': {
+        de: 'Die Leer-Schwelle ist der Standardwert des Modells aus der Batterietabelle (oder Anzahl × Zellspannung). Ein am Gerät eingestellter Wert hätte Vorrang.',
+        en: 'The low level is the model\'s default from the battery table (or count × cell level). A value set on the device would take precedence.',
+    },
+    'low.origin.override.title': {
+        de: 'Die Leer-Schwelle folgt den eigenen Batterien oder der eigenen Zellchemie, die für dieses Gerät oder Modell eingestellt sind.',
+        en: 'The low level follows the batteries or the cell chemistry set for this device or model.',
+    },
     'detail.voltageLow': {de: 'Leer-Schwelle erreicht (das Gerät selbst meldet keine leere Batterie)', en: 'low level reached (the device itself reports no low battery)'},
     'detail.curve': {de: 'Spannungsverlauf', en: 'Voltage over time'},
     'detail.noVoltageModel': {

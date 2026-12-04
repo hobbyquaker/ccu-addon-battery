@@ -192,4 +192,30 @@ describe('DeviceDetail: a voltage at the low level', () => {
         await waitFor(() => expect(b.container.querySelector('.bat-pill.ok')).not.toBeNull());
         expect(screen.queryByTestId('voltage-low')).toBeNull();
     });
+
+    it('says where the low level comes from: set on the device, the table, the own setting', async () => {
+        serve(null, {in_table: false});
+        const prof = (p: Partial<Profile>) => moist({profile: {source: 'table', power: 'battery', slots: [{count: 2, type: 'AAA'}], fresh: 2.96, low: 2.1, step: 0.24, ...p}});
+        render(DeviceDetail, {device: prof({low_source: 'device', low_table: 2.4}), notices, onback: () => {}});
+        let o = await screen.findByTestId('low-origin');
+        expect(o.textContent).toBe('(leer: am Gerät eingestellt, Batterietabelle 2,40 V)');
+        expect(o.getAttribute('title')).toContain('am Gerät eingestellt');
+        cleanup();
+        render(DeviceDetail, {device: prof({low_source: 'device'}), notices, onback: () => {}});
+        expect((await screen.findByTestId('low-origin')).textContent).toBe('(leer: am Gerät eingestellt)');
+        cleanup();
+        render(DeviceDetail, {device: prof({low: 2.4, low_source: 'table'}), notices, onback: () => {}});
+        expect((await screen.findByTestId('low-origin')).textContent).toBe('(leer: aus der Batterietabelle)');
+        cleanup();
+        i18n.language = 'en';
+        render(DeviceDetail, {device: prof({low: 2.2, low_source: 'override'}), notices, onback: () => {}});
+        o = await screen.findByTestId('low-origin');
+        expect(o.textContent).toBe('(low: your own setting)');
+        cleanup();
+        i18n.language = 'de';
+        // an older daemon without the field: no label
+        render(DeviceDetail, {device: prof({}), notices, onback: () => {}});
+        await screen.findByTestId('levels');
+        expect(screen.queryByTestId('low-origin')).toBeNull();
+    });
 });

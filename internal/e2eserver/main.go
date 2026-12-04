@@ -1,7 +1,8 @@
 // Command e2eserver runs the addon's API and the built web app against a fake openccu-lite
 // (the kit's fakelite) for the browser tests in ui/e2e: the real store, recorder, battery table
-// and overrides, with a few devices - two of a model the table has, two of a self-built model it
-// lacks - and every request signed in. Development and CI only; it is not in the package.
+// and overrides, with a few devices - two of a model the table has (one with its low level set
+// on the device), two of a self-built model it lacks - and every request signed in. Development
+// and CI only; it is not in the package.
 //
 //	go run ./internal/e2eserver -addr 127.0.0.1:8795 -www ui/dist
 package main
@@ -53,6 +54,9 @@ func main() {
 	s.Paramsets["BidCos-RF/HB-UNI-Sen-TEMP-DS18B20/1.0/1/MAINTENANCE/VALUES"] = map[string]any{"LOWBAT": map[string]any{"TYPE": "BOOL"}, "UNREACH": map[string]any{"TYPE": "BOOL"}}
 	s.Values["HmIP-RF/WRC2A:0/VALUES"] = map[string]any{"OPERATING_VOLTAGE": 2.9, "LOW_BAT": false, "UNREACH": false}
 	s.Values["HmIP-RF/WRC2B:0/VALUES"] = map[string]any{"OPERATING_VOLTAGE": 3.0, "LOW_BAT": false, "UNREACH": false}
+	// WRC2B has its low level set on the device (LOW_BAT_LIMIT 2.1 V, the table's 2.2 V); WRC2A's
+	// MASTER is not answered, so it keeps the table's
+	s.Values["HmIP-RF/WRC2B:0/MASTER"] = map[string]any{"LOW_BAT_LIMIT": 2.1, "ROUTER_MODULE_ENABLED": false}
 	s.Values["BidCos-RF/HBSEN0001:0/VALUES"] = map[string]any{"LOWBAT": false, "UNREACH": false}
 	s.Values["BidCos-RF/HBSEN0002:0/VALUES"] = map[string]any{"LOWBAT": false, "UNREACH": false}
 	// a self-built sensor with its battery voltage on channel 1 (BATTERY_VOLTAGE), seeded from the

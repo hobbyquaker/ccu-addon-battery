@@ -84,8 +84,9 @@ zurück (*Wieder überwachen*).
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/02-geraet-dunkel.png"><img alt="Ein Gerät" src="docs/screenshots/02-geraet.png"></picture>
 
-Ein Klick auf den Namen öffnet das Gerät: Batterien, Spannung, die Schwellen für frisch und leer,
-die Haltedauern und der Spannungsverlauf über die ganze Aufzeichnung, mit den Wechseln als Marken
+Ein Klick auf den Namen öffnet das Gerät: Batterien, Spannung, die Schwellen für frisch und leer
+(mit der Herkunft der Leer-Schwelle: am Gerät eingestellt, aus der Batterietabelle oder eigene
+Einstellung, siehe [Wann eine Batterie als leer gilt](#wann-eine-batterie-als-leer-gilt)), die Haltedauern und der Spannungsverlauf über die ganze Aufzeichnung, mit den Wechseln als Marken
 und den Batterie-leer-Phasen als Bändern. Ein Modell, das mit Batterien oder an einem Netzteil
 läuft (etwa der Kombisignalgeber HmIP-MP3P), hat hier die Wahl *Stromversorgung: Automatisch /
 Batterien / Netzteil*; am Netzteil gibt es keine Vorhersage und keine Wechselerkennung.
@@ -245,10 +246,15 @@ beobachtet werden:
   ist gesetzt. Das entscheidet das Gerät nach seiner eigenen Schwelle; auch selbstgebaute Geräte
   (HB-…) haben diese Meldung;
 - **die Spannung hat die Leer-Schwelle erreicht:** die zuletzt gemeldete Spannung liegt auf oder
-  unter dem Wert *leer*, den die Geräteseite zeigt (*Frisch / leer*). Dieser Wert ist die eigene
-  Schwelle des Geräts, wo die Batterietabelle sie kennt, sonst die Zellenzahl mal dem Wert der
-  Zellenart (1,1 V je Alkaline-Zelle, also 1,10 V bei 1× AA und 2,20 V bei 2× AA); mit unter
-  *Batterien bearbeiten…* gesetzten Batterien richtet er sich nach diesen. So wird auch ein Gerät
+  unter dem Wert *leer*, den die Geräteseite zeigt (*Frisch / leer*). Dieser Wert ist, in dieser
+  Reihenfolge: mit unter *Batterien bearbeiten…* gesetzten Batterien oder Zellenarten die Zellenzahl
+  mal dem Wert der Zellenart (*eigene Einstellung*); sonst die am Gerät eingestellte Schwelle
+  (*Low-Bat.-Schwelle* im Wartungskanal, `LOW_BAT_LIMIT`), die das Addon vom Gerät liest – beim
+  Anlernen, einmal am Tag und nachdem das Gerät eine geänderte Einstellung übernommen hat (*am Gerät
+  eingestellt*); sonst die Standard-Schwelle des Modells aus der Batterietabelle, und wo die keine
+  kennt, die Zellenzahl mal dem Wert der Zellenart (1,1 V je Alkaline-Zelle, also 1,10 V bei 1× AA
+  und 2,20 V bei 2× AA; *aus der Batterietabelle*). Die Geräteseite nennt hinter dem Wert, woher er
+  kommt; Vorhersage und Einkaufsliste rechnen mit demselben Wert. So wird auch ein Gerät
   gefunden, dessen eigene Meldung eine Schwelle hat, die nicht zu seinen Zellen passt, oder das
   sie nie setzt – auch wenn es diese Spannung schon hatte, bevor das Addon installiert wurde. Die
   Geräteseite sagt dann, dass die Leer-Schwelle erreicht ist und das Gerät selbst keine leere

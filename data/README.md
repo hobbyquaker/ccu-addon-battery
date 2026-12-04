@@ -129,7 +129,9 @@ preset without one.
 
 **Levels for the detection rules.** `chemistries` holds per-cell `fresh`, `low` and `step` (rule B's jump) values;
 a row's pack levels are `count × per-cell` of its slot's chemistry (default: the type's), and the device's own
-`low` (its `LOW_BAT_LIMIT`) wins over the computed one. 2× AA alkaline: fresh 2.96 V, low 2.2 V, step 0.24 V. A per-device user override (rechargeables, a DS55 desk stand) changes the chemistry or the
+`low` (its `LOW_BAT_LIMIT` default) wins over the computed one; the `LOW_BAT_LIMIT` the user set on the device
+itself, which the addon reads from the device, wins over both (and an override of the slots or the chemistry over
+all three, see [docs/detection.md](../docs/detection.md)). 2× AA alkaline: fresh 2.96 V, low 2.2 V, step 0.24 V. A per-device user override (rechargeables, a DS55 desk stand) changes the chemistry or the
 slots (or names a preset), not this table.
 
 **Shape notes:** `sources` is a list of citations instead of one string (a row

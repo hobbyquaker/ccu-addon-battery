@@ -203,6 +203,7 @@ func (s *Service) devLocked(ctx context.Context, d store.Device) *dev {
 		x.d.Model, x.d.Firmware = d.Model, d.Firmware
 	}
 	x.d.Ignored, x.d.OnSupply = d.Ignored, d.OnSupply
+	x.d.LowBatLimit, x.d.LowBatLimitAt = d.LowBatLimit, d.LowBatLimitAt
 	if d.VoltageDP != x.d.VoltageDP || d.LowBatDP != x.d.LowBatDP {
 		x.d.VoltageDP, x.d.LowBatDP = d.VoltageDP, d.LowBatDP
 	}
@@ -226,10 +227,10 @@ func (s *Service) readDeviceOverride(ctx context.Context, iface, address string)
 }
 
 // seen is what the profile may use of a device: its highest voltage, whether it reports a
-// voltage without any low-battery flag (a mains actuator), and whether the recorder found it on
-// its power supply by its voltage (a battery-or-dc device).
+// voltage without any low-battery flag (a mains actuator), whether the recorder found it on its
+// power supply by its voltage (a battery-or-dc device), and the LOW_BAT_LIMIT set on it.
 func seen(d store.Device, maxV float64) batteries.Seen {
-	return batteries.Seen{MaxV: maxV, NoLowBat: d.VoltageDP != "" && d.LowBatDP == "", OnSupply: d.OnSupply > 0}
+	return batteries.Seen{MaxV: maxV, NoLowBat: d.VoltageDP != "" && d.LowBatDP == "", OnSupply: d.OnSupply > 0, LowBatLimit: d.LowBatLimit}
 }
 
 func (s *Service) applyProfileLocked(x *dev) {

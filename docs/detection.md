@@ -24,6 +24,26 @@ step 0.24 V; 2× NiMH: 2.66 V and 0.12 V; outdoor models get 0.1 V more step for
 swing). Mains, bus and externally powered devices (`OPERATING_VOLTAGE_STATUS` `EXTERNAL`) and
 devices with fixed cells are not watched.
 
+The **low level** (the device page's *leer*, the forecast's trend target, the shopping list's
+*low* state) comes, in this order, from:
+
+| Source (`profile.low_source`) | Level |
+| --- | --- |
+| `override` | the user's own slots or chemistry (per device or per model): `count × per-cell` of them |
+| `device` | the `LOW_BAT_LIMIT` set on the device (the WebUI's *Low-Bat.-Schwelle*) |
+| `table` | the model's `LOW_BAT_LIMIT` default from the battery table, else `count × per-cell` |
+
+The device's own value is read from its `MASTER` paramset - `<address>:0` on Homematic IP, the
+device itself (`<address>`) on BidCos (HM-CC-RT-DN, HM-TC-IT-WM-W-EU, HM-Sec-SFA-SM) - with
+`getParamset`, which both interface processes answer from their cache (nothing goes on air). It is
+read for every battery device with a voltage when it is learned, once a day, and when the device's
+`CONFIG_PENDING` goes from true to false (it took a new configuration, which is when a changed
+limit reaches it). Only a value that changed is written to the database (a meta row), so a
+restart knows it before the first read. A read that fails - the process does not answer, rfd has
+not cached the device's `MASTER` - keeps the value known; a device without the parameter, or with
+0 V set, takes the table's. An override that only names the power, the outdoor flag or the table
+stand (whose 2× AA keep the device's 3 V) keeps the device's value.
+
 ## Candidates
 
 A **trigger** opens a candidate:

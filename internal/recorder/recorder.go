@@ -28,7 +28,9 @@ import (
 )
 
 // Keys are the datapoints the recorder subscribes to.
-var Keys = []string{"OPERATING_VOLTAGE", "OPERATING_VOLTAGE_STATUS", "LOW_BAT", "LOWBAT", "BATTERY_STATE", "BATTERY_VOLTAGE", "BOOTED", "UNREACH"}
+// CONFIG_PENDING is no battery datapoint: its fall from true to false says the device took a new
+// configuration, and its LOW_BAT_LIMIT is read again (limit.go).
+var Keys = []string{"OPERATING_VOLTAGE", "OPERATING_VOLTAGE_STATUS", "LOW_BAT", "LOWBAT", "BATTERY_STATE", "BATTERY_VOLTAGE", "BOOTED", "UNREACH", "CONFIG_PENDING"}
 
 // isVoltageKey says whether a key is one a device's voltage datapoint (VoltageDP) may name.
 func isVoltageKey(k string) bool {
@@ -89,6 +91,11 @@ type Recorder struct {
 	// unlearned are the interfaces whose devices could not be learned yet, by name; "" is the
 	// interface list itself. Only the Run loop touches it.
 	unlearned map[string]*unlearned
+	// limitRead is when each device's LOW_BAT_LIMIT was last read in this run, limitWant the
+	// devices whose limit is to be read again soon (CONFIG_PENDING), limitWake wakes the reader
+	limitRead map[string]time.Time
+	limitWant map[string]bool
+	limitWake chan struct{}
 }
 
 // unlearned is one interface the recorder has not learned yet: how often it tried, and when it
@@ -118,6 +125,8 @@ type device struct {
 	// in this run): a learn that finds the device as it was writes nothing
 	rowWritten   store.Device
 	slotsWritten *[]store.Slot
+	// configPending is the device's last CONFIG_PENDING (nil: none seen)
+	configPending *bool
 }
 
 // SeenRefresh is how long a device row may lag behind in its last_seen alone before a learn
@@ -166,7 +175,7 @@ func New(o Options) *Recorder {
 		o.ServiceOffEvery = 10 * time.Minute
 	}
 	r := &Recorder{o: o, logf: o.Log, devs: map[string]*device{}, state: "starting", last: map[string]store.Sample{}, ctx: context.Background(),
-		unlearned: map[string]*unlearned{}}
+		unlearned: map[string]*unlearned{}, limitRead: map[string]time.Time{}, limitWant: map[string]bool{}, limitWake: make(chan struct{}, 1)}
 	return r
 }
 
@@ -206,6 +215,7 @@ func (r *Recorder) Run(ctx context.Context) error {
 		since = snap
 	}
 	r.setState("live")
+	go r.followLimits(ctx)
 	ch := r.o.Source.Subscribe(ctx, litesource.Filter{Interfaces: ifaces.Supported, Keys: Keys}, since)
 	retry := time.NewTimer(time.Hour)
 	retry.Stop()
@@ -289,6 +299,10 @@ func (r *Recorder) learn(ctx context.Context, only []string) int {
 	if werr := r.o.Store.WriteDevices(); werr != nil {
 		r.logf("recorder: writing the device rows: %v (kept for the next write)", werr)
 	}
+	// a device learned now has its LOW_BAT_LIMIT read
+	r.mu.Lock()
+	r.wantLimit("")
+	r.mu.Unlock()
 	now := r.o.Now()
 	if err != nil {
 		failed = map[string]error{"": err}
@@ -533,6 +547,7 @@ func (r *Recorder) learnDevices(ctx context.Context, only []string) (added int, 
 				r.devs[k] = ex
 			} else {
 				dev.FirstSeen, dev.Ignored, dev.OnSupply = ex.FirstSeen, ex.Ignored, ex.OnSupply
+				dev.LowBatLimit, dev.LowBatLimitAt = ex.LowBatLimit, ex.LowBatLimitAt
 				if ex.Power != "unknown" {
 					dev.Power = ex.Power
 				}
@@ -827,6 +842,17 @@ func (r *Recorder) apply(e litesource.Event, live bool) {
 	when := ms
 	if !e.LC.IsZero() {
 		when = e.LC.UnixMilli() // since when the value stands, when the store says
+	}
+	if e.Key == "CONFIG_PENDING" {
+		// the device took a new configuration: its LOW_BAT_LIMIT may have changed
+		if b, ok := e.Bool(); ok {
+			if d.configPending != nil && *d.configPending && !b {
+				r.wantLimit(key)
+			}
+			d.configPending = &b
+		}
+		r.mu.Unlock()
+		return
 	}
 	cur := &d.cur
 	changed := false

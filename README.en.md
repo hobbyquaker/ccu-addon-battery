@@ -81,8 +81,9 @@ readings are still recorded, and *Ignorierte anzeigen* (Show ignored) brings it 
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/02-geraet-dunkel.png"><img alt="A device" src="docs/screenshots/02-geraet.png"></picture>
 
-A click on the name opens the device: batteries, voltage, the fresh and empty thresholds, the
-battery lives and the voltage curve over the whole record, with the changes as marks and the
+A click on the name opens the device: batteries, voltage, the fresh and empty thresholds (with
+where the empty one comes from: set on the device, from the battery table or your own setting, see
+[When a battery counts as low](#when-a-battery-counts-as-low)), the battery lives and the voltage curve over the whole record, with the changes as marks and the
 low-battery phases as bands. A model that runs on batteries or on a power supply unit (the
 HmIP-MP3P sounder, say) offers *Stromversorgung: Automatisch / Batterien / Netzteil* (power supply:
 automatic / batteries / power supply unit) here; on a power supply there is no forecast and no
@@ -230,10 +231,15 @@ of two things holds - the current values are compared, nothing has to be watched
 - **the device says so:** its own low-battery flag (`LOW_BAT`, `LOWBAT` on channel 0) is set. The
   device decides that by its own limit; self-built devices (HB-…) have the flag as well;
 - **the voltage has reached the low level:** the last reported voltage is at or below the *low*
-  level the device page shows (*Fresh / low*). That level is the device's own limit where the
-  battery table knows it, otherwise the number of cells times the level of their kind (1.1 V per
-  alkaline cell, so 1.10 V for 1× AA and 2.20 V for 2× AA); with batteries set under *Batterien
-  bearbeiten…* it follows those. So a device whose own flag has a limit that does not fit its
+  level the device page shows (*Fresh / low*). That level is, in this order: with batteries or a
+  cell chemistry set under *Batterien bearbeiten…*, the number of cells times the level of their
+  kind (*your own setting*); otherwise the limit set on the device (*Low-Bat.-Schwelle* on its
+  maintenance channel, `LOW_BAT_LIMIT`), which the addon reads from the device - when it is learned,
+  once a day and after the device took a changed configuration (*set on the device*); otherwise the
+  model's default limit from the battery table, and where it has none, the number of cells times
+  the level of their kind (1.1 V per alkaline cell, so 1.10 V for 1× AA and 2.20 V for 2× AA;
+  *from the battery table*). The device page names the source after the value; the forecast and
+  the shopping list use the same level. So a device whose own flag has a limit that does not fit its
   cells, or that never raises it, is still found - also when it was at that voltage before the
   addon was installed. The device page then says that the low level is reached and the device
   itself reports no low battery.
