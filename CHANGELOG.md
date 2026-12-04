@@ -1,5 +1,22 @@
 # Changelog
 
+## [1.7.3] - 2026-12-04
+
+- **The low level set on the device counts.** A device's *Low-Bat.-Schwelle* (`LOW_BAT_LIMIT` on its maintenance
+  channel) can be changed in the WebUI; the addon used the model's default from its battery table instead, so a
+  motion detector set to 2.1 V showed 2.4 V, the HmIP-SMI55's and HmIP-SPI's default. The addon now reads the
+  value from the device - when it learns the device, once a day and after the device took a changed
+  configuration - from the interface process's cache, with nothing going on air. It sets the low level, the
+  forecast and the shopping list; batteries or a cell chemistry set in the addon's battery editor still go first.
+  A device without the setting, or whose setting cannot be read, keeps the table's level. Only a changed value is
+  written to the database. (reported by schlichi in the homematic-forum)
+- **The device page says where the low level comes from:** *am Gerät eingestellt* (set on the device, with the
+  table's value beside it when they differ), *aus der Batterietabelle* (from the battery table) or *eigene
+  Einstellung* (your own setting).
+- An own setting that only names the power supply or the outdoor mounting no longer replaces the device's low
+  level by the computed one.
+- **API:** `GET devices` carries `profile.low_source` (`device`, `table`, `override`) and `profile.low_table`.
+
 ## [1.7.2] - 2026-12-03
 
 - **The shopping list stays inside its card.** On the *Einkauf* (Shopping) tab the *Geräte* (Devices) column
