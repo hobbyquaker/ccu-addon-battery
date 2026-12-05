@@ -1,5 +1,23 @@
 # Changelog
 
+## [1.7.5] - 2026-12-05
+
+- **A battery change takes its batteries off the stock.** Every change recorded with *Gewechselt …* (Changed…)
+  and every detection confirmed in the *Eingang* (Inbox) now takes its batteries off the stock of their size on
+  the *Einkauf* (Shopping) tab: per slot the count times the size, and for a change without batteries entered
+  those the device takes by the battery table or your own setting. Deleting the change, rejecting it or setting
+  it back to open gives them back; changing its size or count moves the deduction. The stock never goes below 0:
+  with fewer in stock than a change needs, only those are taken and only those come back. An unknown size (fixed
+  cells, a pack) takes nothing, and neither do imported changes (by a script or CSV) or changes recorded before
+  this version. (reported by Slice in the homematic-forum)
+- **CCU3, OpenCCU, piVCCU: a radio process that is slow at the start is picked up later.** 1.7.4 waited up to 90
+  seconds for the radio processes at the addon's start. Now the addon keeps a radio process the system names in
+  `/etc/config/InterfacesList.xml` that does not answer yet, asks it again every 30 seconds and learns its
+  devices as soon as it answers; the start is no longer held up. The log line names such an interface as *not
+  answering yet*. (after a report by Lueghi in the homematic-forum)
+- **API:** `POST changes`, `PATCH`/`PUT`/`DELETE changes/{id}` change `shopping.stock` as described in
+  [docs/api.md](docs/api.md).
+
 ## [1.7.4] - 2026-12-05
 
 - **The stock of every battery size stays on the *Einkauf* (Shopping) tab.** The number in stock could only be
