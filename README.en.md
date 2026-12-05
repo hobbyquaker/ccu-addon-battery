@@ -199,7 +199,9 @@ internet only when you click it.
 The interfaces recorded are `HmIP-RF` and `BidCos-RF`. BidCos-Wired (mains-powered devices) and
 VirtualDevices (the system's groups) are left out entirely: the addon lists no devices there and does
 not register for their events. A device is tracked when its descriptions carry one of the battery
-datapoints. At the start the
+datapoints. On a CCU3, OpenCCU or piVCCU the addon waits at its start up to 90 seconds for the radio
+processes the system names in `/etc/config/InterfacesList.xml` to answer, and writes into its log
+(`/var/log/battery.log`) which interfaces it records; a missing one is named there too. At the start the
 addon seeds the values from the system's state store and, for Homematic IP, from the radio
 process's cache (no radio traffic); for a BidCos device whose low-battery flag is still unknown,
 LOWBAT and UNREACH come from the BidCos process's cache (no radio traffic either, and "Last report"

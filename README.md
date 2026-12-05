@@ -209,6 +209,10 @@ Aufgezeichnet werden die Schnittstellen `HmIP-RF` und `BidCos-RF`. BidCos-Wired 
 Geräte) und VirtualDevices (die Gruppen des Systems) lässt das Addon ganz aus: es liest dort keine
 Geräteliste und meldet sich nicht für ihre Ereignisse an. Ein Gerät wird aufgezeichnet, wenn seine
 Beschreibungen einen der Batterie-Datenpunkte tragen.
+Auf einer CCU3, OpenCCU oder piVCCU wartet das Addon beim Start bis zu 90 Sekunden, bis die
+Funkprozesse antworten, die das System in `/etc/config/InterfacesList.xml` nennt, und schreibt in
+sein Log (`/var/log/battery.log`), welche Schnittstellen es aufzeichnet; fehlt eine, steht das
+dort auch.
 Beim Start übernimmt das Addon die Werte aus dem Zustandsspeicher des Systems und, für Homematic
 IP, aus dem Cache des Funkprozesses (kein Funkverkehr). Bei BidCos-Geräten, deren Batterie-leer-Meldung
 noch unbekannt ist, kommen LOWBAT und UNREACH aus dem Cache des BidCos-Prozesses (ebenfalls kein

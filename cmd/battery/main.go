@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
@@ -128,6 +129,11 @@ func run(addonDir, id string, port int, base, basePath, www, tokenFile string, f
 			wrap = c.Handler
 		}
 	} else {
+		// the radio processes the system names first (radios.go): the source leaves out for good
+		// one that does not answer when it first lists them
+		if late := awaitRadios(ctx, ccusource.DefaultInterfacesList, 90*time.Second, 5*time.Second, log.Printf); len(late) > 0 {
+			log.Printf("battery: %s did not answer within 90 seconds", strings.Join(late, ", "))
+		}
 		ccu := ccusource.New(ccuOptions(id, callbackPort))
 		for {
 			if err := ccu.Probe(ctx); err == nil {
@@ -141,6 +147,7 @@ func run(addonDir, id string, port int, base, basePath, www, tokenFile string, f
 			}
 		}
 		src = ccu
+		logRadios(ctx, ccu, ccusource.DefaultInterfacesList, log.Printf)
 		serviceOff = func(ctx context.Context) (map[string]bool, error) {
 			out, err := ccu.Rega(ctx, rega.ServiceOffScript)
 			if err != nil {
