@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -108,6 +109,25 @@ func start(t *testing.T, s *fakelite.Server) (*Recorder, *store.Store, context.C
 	return r, st, cancel
 }
 
+// rpcCalls serves the fake's JSON-RPC requests (which append to its Calls) under a lock and
+// answers a function that copies Calls under that lock. Call it before the first request.
+func rpcCalls(s *fakelite.Server) func() []string {
+	var mu sync.Mutex
+	h := s.Config.Handler
+	s.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/api/rpc/v1/json/") {
+			mu.Lock()
+			defer mu.Unlock()
+		}
+		h.ServeHTTP(w, r)
+	})
+	return func() []string {
+		mu.Lock()
+		defer mu.Unlock()
+		return append([]string(nil), s.Calls...)
+	}
+}
+
 func find(views []View, addr string) *View {
 	for i := range views {
 		if views[i].Address == addr {
@@ -130,6 +150,9 @@ func waitFor(t *testing.T, cond func() bool) {
 
 func TestLearnSeedRecord(t *testing.T) {
 	s := system(t)
+	// the recorder keeps calling (the LOW_BAT_LIMIT reads run in their own goroutine) while the
+	// test reads the fake's call list: the JSON-RPC requests are served under a lock of the test's
+	calls := rpcCalls(s)
 	r, st, _ := start(t, s)
 	ctx := context.Background()
 	views := r.Devices("de")
@@ -161,13 +184,14 @@ func TestLearnSeedRecord(t *testing.T) {
 	if find(views, "INT0001") != nil || find(views, "HMW1") != nil {
 		t.Fatal("VirtualDevices and BidCos-Wired are never recorded")
 	}
-	for _, c := range s.Calls {
+	made := calls()
+	for _, c := range made {
 		// (RT-DN's MASTER is its LOW_BAT_LIMIT, from rfd's cache as well)
 		if strings.Contains(c, "BidCos-RF getParamset") && !strings.Contains(c, "RTDN:0") && !strings.Contains(c, "RTDN MASTER") {
-			t.Fatalf("a BidCos value was read that the state store had: %v", s.Calls)
+			t.Fatalf("a BidCos value was read that the state store had: %v", made)
 		}
 		if strings.HasPrefix(c, "VirtualDevices ") || strings.HasPrefix(c, "BidCos-Wired ") {
-			t.Fatalf("an interface the addon does not record was asked: %v", s.Calls)
+			t.Fatalf("an interface the addon does not record was asked: %v", made)
 		}
 	}
 	// the stream is asked for the recorded interfaces only
