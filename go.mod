@@ -3,7 +3,7 @@ module github.com/hobbyquaker/ccu-addon-battery
 go 1.25.0
 
 require (
-	github.com/hobbyquaker/ccu-addon-kit/go v0.0.0-20261125220423-1f064ae6e9c8
+	github.com/hobbyquaker/ccu-addon-kit/go v0.0.0-20261205190639-14cc3989c856
 	modernc.org/sqlite v1.59.0
 )
 
