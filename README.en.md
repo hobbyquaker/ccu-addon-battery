@@ -154,7 +154,14 @@ are due.
 enter which batteries you have at home now - how many, vendor, product line and price per
 battery, all optional. The count is the stock the shopping list takes off; it stands here for
 every size, also when no device of that size is due and the shopping list does not show it.
-Nothing is deducted when batteries are changed: you keep the count yourself. The *Gewechselt …* (Changed…) dialog suggests exactly these for every slot of that size;
+**Every recorded battery change takes its batteries off the stock:** one entered with
+*Gewechselt …* (Changed…) and a detection confirmed in the inbox, count times size per slot
+(without batteries entered, those the device takes by the battery table or your own setting).
+Deleting the change, rejecting it or setting it back to open gives them back; changing its size
+or count moves the deduction. The stock never goes below 0: with fewer in stock than a change
+needs only those are taken (and only those come back on a delete). An unknown size (fixed cells,
+a pack) takes nothing, nor do imported changes (by a script or CSV) and changes recorded before
+version 1.7.5. The *Gewechselt …* (Changed…) dialog suggests exactly these for every slot of that size;
 without an entry it keeps the usual suggestions (vendor and product line from what was entered
 before, the price last paid). After the next purchase just enter the new batteries over them,
 *Leeren* (Clear) empties the row. There is one entry per size, no list of purchases; the count
@@ -199,9 +206,10 @@ internet only when you click it.
 The interfaces recorded are `HmIP-RF` and `BidCos-RF`. BidCos-Wired (mains-powered devices) and
 VirtualDevices (the system's groups) are left out entirely: the addon lists no devices there and does
 not register for their events. A device is tracked when its descriptions carry one of the battery
-datapoints. On a CCU3, OpenCCU or piVCCU the addon waits at its start up to 90 seconds for the radio
-processes the system names in `/etc/config/InterfacesList.xml` to answer, and writes into its log
-(`/var/log/battery.log`) which interfaces it records; a missing one is named there too. At the start the
+datapoints. On a CCU3, OpenCCU or piVCCU the addon writes into its log (`/var/log/battery.log`) at its start
+which interfaces it records. A radio process the system names in `/etc/config/InterfacesList.xml`
+that does not answer yet is listed as *not answering yet*; the addon asks it again every 30 seconds
+and learns its devices once it answers. At the start the
 addon seeds the values from the system's state store and, for Homematic IP, from the radio
 process's cache (no radio traffic); for a BidCos device whose low-battery flag is still unknown,
 LOWBAT and UNREACH come from the BidCos process's cache (no radio traffic either, and "Last report"

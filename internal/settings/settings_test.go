@@ -119,3 +119,57 @@ func TestKinds(t *testing.T) {
 		t.Fatalf("old file: %#v %v", f3.Get().Shopping, err)
 	}
 }
+
+func TestAdjustStock(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "etc", "battery.json")
+	f, _ := Open(p)
+	s := Defaults()
+	s.Shopping.Stock = map[string]int{"LR44": 6, "AA": 2}
+	s.Shopping.Kinds = map[string]Kind{"AA": {Vendor: "Varta"}}
+	if err := f.Set(s); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		name    string
+		delta   map[string]int
+		applied map[string]int
+		stock   map[string]int
+	}{
+		{"a take", map[string]int{"LR44": -4}, map[string]int{"LR44": -4}, map[string]int{"LR44": 2, "AA": 2}},
+		{"never below 0", map[string]int{"LR44": -4, "AA": -1}, map[string]int{"LR44": -2, "AA": -1}, map[string]int{"AA": 1}},
+		{"a size not in stock takes nothing", map[string]int{"CR2032": -1}, map[string]int{}, map[string]int{"AA": 1}},
+		{"a give", map[string]int{"LR44": 2, "CR2032": 1}, map[string]int{"LR44": 2, "CR2032": 1}, map[string]int{"AA": 1, "LR44": 2, "CR2032": 1}},
+		{"at most 10000", map[string]int{"AA": 20000}, map[string]int{"AA": 9999}, map[string]int{"AA": 10000, "LR44": 2, "CR2032": 1}},
+		{"nothing, a bad type", map[string]int{"": 3, "AA": 0}, map[string]int{}, map[string]int{"AA": 10000, "LR44": 2, "CR2032": 1}},
+	} {
+		got, err := f.AdjustStock(c.delta)
+		if err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		if !sameInts(got, c.applied) || !sameInts(f.Get().Shopping.Stock, c.stock) {
+			t.Fatalf("%s: applied %v, stock %v", c.name, got, f.Get().Shopping.Stock)
+		}
+	}
+	// saved, the kinds and the rest kept
+	f2, err := Open(p)
+	if err != nil || !sameInts(f2.Get().Shopping.Stock, map[string]int{"AA": 10000, "LR44": 2, "CR2032": 1}) || f2.Get().Shopping.Kinds["AA"].Vendor != "Varta" {
+		t.Fatalf("reopen: %+v %v", f2.Get().Shopping, err)
+	}
+	// a file that cannot be written: an error, nothing changed
+	f.Path = filepath.Join(t.TempDir(), "missing", "\x00", "battery.json")
+	if _, err := f.AdjustStock(map[string]int{"AA": -1}); err == nil || f.Get().Shopping.Stock["AA"] != 10000 {
+		t.Fatalf("unwritable: %v %v", err, f.Get().Shopping.Stock)
+	}
+}
+
+func sameInts(a, b map[string]int) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for k, v := range a {
+		if b[k] != v {
+			return false
+		}
+	}
+	return true
+}

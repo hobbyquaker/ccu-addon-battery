@@ -39,6 +39,8 @@ type Service struct {
 	devs    map[string]*dev // interface + "." + address
 	modelOv map[string]*batteries.Override
 	loaded  bool
+	// stock is where a recorded change takes its batteries from (stock.go); nil takes nothing
+	stock Stock
 }
 
 type dev struct {

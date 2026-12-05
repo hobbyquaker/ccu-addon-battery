@@ -48,6 +48,15 @@ func (s *Service) Create(ctx context.Context, in Input, by string, dry bool) (Ou
 	if after != nil {
 		after()
 	}
+	// a change recorded by hand (also one merged into a detection) takes its batteries off the
+	// stock; an import does not
+	if (out.Status == "created" || out.Status == "merged") && in.Source != KindImport {
+		if db, err := s.o.Store.DB(); err == nil {
+			if c, err := getChange(db, out.ID); err == nil {
+				s.settleStockLocked(ctx, out.ID, c, false, true)
+			}
+		}
+	}
 	return out, nil
 }
 
@@ -260,6 +269,9 @@ func (s *Service) Update(ctx context.Context, id int64, p Patch) (Change, error)
 	if out.Status == StatusAccepted {
 		s.settledLocked(out.Interface, out.Address, 0, out.At)
 	}
+	// confirmed now: it takes its batteries off the stock; one that took already follows its
+	// edits (another size or count) or gives them back (rejected, pending again)
+	s.settleStockLocked(ctx, id, out, false, old.Status != StatusAccepted && out.Status == StatusAccepted)
 	return out, nil
 }
 
@@ -301,6 +313,8 @@ func (s *Service) Delete(ctx context.Context, id int64) error {
 		x.det.Drop()
 		x.candID = 0
 	}
+	// what it took goes back to the stock
+	s.settleStockLocked(ctx, id, c, true, false)
 	return nil
 }
 

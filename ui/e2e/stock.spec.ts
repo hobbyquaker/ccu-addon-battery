@@ -113,3 +113,21 @@ test('the stock of a size no device needs now stays on the tab and can be change
     await page.getByRole('button', {name: 'Batterien im Vorrat speichern'}).click();
     await expect.poll(async () => (await (await request.get(`${API}/settings`)).json()).shopping.stock).toEqual({AAA: 8});
 });
+
+test('a recorded change takes its batteries off the stock, deleting it gives them back', async ({page, request}) => {
+    await request.put(`${API}/settings`, {headers: H, data: {shopping: {days: 90, stock: {AAA: 5}, kinds: {}}}});
+    // the HmIP-WRC2 takes 2x AAA: the dialog fills the slot, Buchen records it
+    const dlg = await openChangeDialog(page, 'WRC2A');
+    await dlg.getByRole('button', {name: 'Buchen'}).click();
+    await expect(dlg).toBeHidden();
+    await expect.poll(async () => (await (await request.get(`${API}/settings`)).json()).shopping.stock).toEqual({AAA: 3});
+    await openShopping(page);
+    await expect(page.getByTestId('kind-AAA').getByLabel('AAA: Anzahl')).toHaveValue('3');
+
+    // deleted again: the two come back
+    const list = await (await request.get(`${API}/changes?status=accepted&limit=500`)).json();
+    const c = list.changes.find((x: {address: string; source: string}) => x.address === 'WRC2A' && x.source === 'manual');
+    expect(c).toBeTruthy();
+    expect((await request.delete(`${API}/changes/${c.id}`, {headers: H})).ok()).toBe(true);
+    await expect.poll(async () => (await (await request.get(`${API}/settings`)).json()).shopping.stock).toEqual({AAA: 5});
+});

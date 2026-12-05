@@ -82,6 +82,7 @@ func main() {
 	chg := changes.New(changes.Options{Store: st, Log: log.Printf})
 	rec := recorder.New(recorder.Options{Source: litesource.New(s.URL, nil), Store: st, Observer: chg, Log: log.Printf})
 	sf := settings.Fallback(filepath.Join(dir, "etc", "battery.json"))
+	chg.SetStock(sf)
 	o := httpapi.Options{
 		BasePath: "/addons/battery", WWW: *www, Store: st, Recorder: rec, Changes: chg,
 		Images: &devimg.Catalog{Path: filepath.Join(dir, "DEVDB.tcl")}, Settings: sf,

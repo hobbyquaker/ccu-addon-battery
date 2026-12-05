@@ -85,6 +85,12 @@ imported entry said the same), `manual` or `import`. Its `status`:
 | `PUT`/`PATCH changes/by-external-id/{id}?source=import` | the same, for the change a client knows by its own id |
 | `POST changes:bulk` | many changes, see below |
 
+**The stock:** a change recorded with `POST changes` (source `manual`, also one merged into a detection) and a
+detection confirmed with `status: accepted` take their batteries off `shopping.stock` (count x type per slot; a change
+without batteries takes the device profile's slots; `""`, `fixed` and `pack` take nothing; never below 0). An edit of
+the batteries moves the take, `DELETE`, `rejected` and `pending` give back what the change took. Imports (`source:
+import`, `changes:bulk`) and changes accepted before 1.7.5 never take.
+
 A device the addon has never seen (one that left the system before the install) can be named
 with `interface` and `model`; it is created as retired.
 

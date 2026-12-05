@@ -228,6 +228,47 @@ func (f *File) Set(s Settings) error {
 	return nil
 }
 
+// AdjustStock changes the stock per battery type by delta (a recorded change takes its batteries,
+// deleting it gives them back) and answers what was applied: a take never goes below 0 (the
+// stock is the user's count; one not kept is 0), a give stops at 10000. Only the shopping key of
+// the file is written, and only when something changed.
+func (f *File) AdjustStock(delta map[string]int) (map[string]int, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	next := copySettings(f.cur)
+	applied := map[string]int{}
+	for t, d := range delta {
+		if d == 0 || strings.TrimSpace(t) == "" || len(t) > 20 {
+			continue
+		}
+		have := next.Shopping.Stock[t]
+		v := have + d
+		if v < 0 {
+			v = 0
+		}
+		if v > 10000 {
+			v = 10000
+		}
+		if v == have {
+			continue
+		}
+		applied[t] = v - have
+		if v == 0 {
+			delete(next.Shopping.Stock, t)
+		} else {
+			next.Shopping.Stock[t] = v
+		}
+	}
+	if len(applied) == 0 {
+		return applied, nil
+	}
+	if err := store.SaveSetting(f.Path, "shopping", next.Shopping); err != nil {
+		return map[string]int{}, err
+	}
+	f.cur = next
+	return applied, nil
+}
+
 func copySettings(s Settings) Settings {
 	out := s
 	out.Shopping.Stock = map[string]int{}

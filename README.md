@@ -160,7 +160,15 @@ kopierbar. Darunter die fälligen Geräte selbst.
 Batterien Sie gerade zu Hause haben – wie viele, Hersteller, Typ und Preis pro Batterie, alles
 freiwillig. Die Anzahl ist der Vorrat, den die Einkaufsliste abrechnet; hier steht sie für jede
 Größe, auch wenn gerade kein Gerät dieser Größe fällig ist und die Einkaufsliste sie nicht zeigt.
-Abgebucht wird beim Batteriewechsel nichts: Die Anzahl tragen Sie selbst nach.
+**Jeder gebuchte Batteriewechsel bucht seine Batterien vom Vorrat ab:** ein mit *Gewechselt …*
+eingetragener und eine im Posteingang bestätigte Erkennung, je Fach Anzahl mal Größe (ohne
+eingetragene Batterien die, die das Gerät laut Batterietabelle oder eigener Einstellung nimmt).
+Wird der Wechsel gelöscht, abgelehnt oder wieder offen gesetzt, kommen sie zurück; ändern Sie
+Größe oder Anzahl, wird die Abbuchung mitgeändert. Der Vorrat fällt nie unter 0: Ist weniger da,
+als ein Wechsel braucht, wird nur das Vorhandene abgebucht (und beim Löschen nur das
+zurückgegeben). Eine unbekannte Größe (fest verbaute Zellen, ein Akkupack) bucht nichts ab,
+ebenso importierte Wechsel (Import per Script oder CSV) und Wechsel, die vor Version 1.7.5 gebucht
+wurden.
 Der Dialog *Gewechselt …* schlägt genau diese Werte für jedes Fach dieser Größe vor; ohne Eintrag
 bleibt es bei den bisherigen Vorschlägen (Hersteller und Typ aus dem bisher Eingetragenen, der
 zuletzt gezahlte Preis). Nach dem nächsten Einkauf tragen Sie die neuen Batterien einfach darüber
@@ -209,10 +217,10 @@ Aufgezeichnet werden die Schnittstellen `HmIP-RF` und `BidCos-RF`. BidCos-Wired 
 Geräte) und VirtualDevices (die Gruppen des Systems) lässt das Addon ganz aus: es liest dort keine
 Geräteliste und meldet sich nicht für ihre Ereignisse an. Ein Gerät wird aufgezeichnet, wenn seine
 Beschreibungen einen der Batterie-Datenpunkte tragen.
-Auf einer CCU3, OpenCCU oder piVCCU wartet das Addon beim Start bis zu 90 Sekunden, bis die
-Funkprozesse antworten, die das System in `/etc/config/InterfacesList.xml` nennt, und schreibt in
-sein Log (`/var/log/battery.log`), welche Schnittstellen es aufzeichnet; fehlt eine, steht das
-dort auch.
+Auf einer CCU3, OpenCCU oder piVCCU schreibt das Addon beim Start in sein Log
+(`/var/log/battery.log`), welche Schnittstellen es aufzeichnet. Ein Funkprozess, den das System in
+`/etc/config/InterfacesList.xml` nennt, der aber noch nicht antwortet, steht dort als *not answering
+yet*; das Addon fragt ihn alle 30 Sekunden wieder und lernt seine Geräte, sobald er antwortet.
 Beim Start übernimmt das Addon die Werte aus dem Zustandsspeicher des Systems und, für Homematic
 IP, aus dem Cache des Funkprozesses (kein Funkverkehr). Bei BidCos-Geräten, deren Batterie-leer-Meldung
 noch unbekannt ist, kommen LOWBAT und UNREACH aus dem Cache des BidCos-Prozesses (ebenfalls kein
