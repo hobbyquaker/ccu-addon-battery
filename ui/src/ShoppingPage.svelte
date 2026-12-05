@@ -1,8 +1,11 @@
 <script lang="ts">
     // The Shopping tab: which devices are low now or due within the horizon, what they need per
     // battery type against the stock at home, and what to buy - copyable as text. The stock and
-    // the horizon are settings saved for next time. Below the list the kind in stock per battery
-    // size (vendor, product line, price of one), which the change dialog suggests.
+    // the horizon are settings saved for next time. Below the list the batteries in stock per
+    // battery size: how many, and their kind (vendor, product line, price of one), which the change
+    // dialog suggests. Every size the devices take has its row there, so its stock can be entered
+    // and changed whether or not the shopping list needs it now (a size drops out of the list once
+    // no device of it is due).
     import {i18n, t} from 'occulite-ui/i18n';
     import type {NoticesStore} from 'occulite-ui/notices';
 
@@ -78,11 +81,17 @@
         }
     }
 
+    // what to buy of a size: the need minus the stock as entered now, not yet saved
+    function buyOf(it: ShoppingItem): number {
+        return Math.max(0, it.needed - (stock[it.type] ?? 0));
+    }
+
     const kindPrices = $derived(Object.fromEntries(Object.entries(kinds).map(([k, v]) => [k, parsePrice(v.price)])));
     const kindsOk = $derived(Object.values(kindPrices).every((p) => p === undefined || (!Number.isNaN(p) && p <= 100000)));
 
     function clearKind(type: string) {
         kinds[type] = {vendor: '', product: '', price: ''};
+        stock[type] = 0;
     }
 
     function kindsPayload(): Record<string, StockKind> {
@@ -134,13 +143,13 @@
 
     const listText = $derived(
         items
-            .filter((i) => i.buy > 0)
-            .map((i) => `${i.buy}× ${i.type}`)
+            .filter((i) => buyOf(i) > 0)
+            .map((i) => `${buyOf(i)}× ${i.type}`)
             .join(', '),
     );
 
     async function copy() {
-        const lines = items.filter((i) => i.buy > 0).map((i) => `${i.buy}× ${i.type} (${i.devices.join(', ')})`);
+        const lines = items.filter((i) => buyOf(i) > 0).map((i) => `${buyOf(i)}× ${i.type} (${i.devices.join(', ')})`);
         try {
             await navigator.clipboard.writeText(lines.join('\n'));
             notices.push('info', t('shopping.copied'));
@@ -175,8 +184,8 @@
                                 <tr>
                                     <td>{it.type}</td>
                                     <td class="bat-num">{it.needed}</td>
-                                    <td><input class="hmm-input bat-stock-input" type="number" min="0" max="10000" bind:value={stock[it.type]} oninput={() => (it.buy = Math.max(0, it.needed - (stock[it.type] ?? 0)))} /></td>
-                                    <td class="bat-num"><strong>{it.buy}</strong></td>
+                                    <td><input class="hmm-input bat-stock-input" type="number" min="0" max="10000" aria-label="{it.type}: {t('shopping.stock')}" bind:value={stock[it.type]} /></td>
+                                    <td class="bat-num"><strong>{buyOf(it)}</strong></td>
                                     <td class="bat-devices-cell">{it.devices.join(', ')}</td>
                                 </tr>
                             {/each}
@@ -200,16 +209,17 @@
             {:else}
                 <div class="bat-table-scroll">
                     <table class="bat-plain bat-kinds">
-                        <thead><tr><th>{t('kinds.size')}</th><th>{t('change.vendor')}</th><th>{t('change.product')}</th><th>{t('change.price')} <span class="bat-muted">(€ {t('change.price.each')})</span></th><th></th></tr></thead>
+                        <thead><tr><th>{t('kinds.size')}</th><th>{t('kinds.count')}</th><th>{t('change.vendor')}</th><th>{t('change.product')}</th><th>{t('change.price')} <span class="bat-muted">(€ {t('change.price.each')})</span></th><th></th></tr></thead>
                         <tbody>
                             {#each types as ty (ty)}
                                 {#if kinds[ty]}
                                     <tr data-testid="kind-{ty}">
                                         <td>{ty}</td>
+                                        <td><input class="hmm-input bat-stock-input" type="number" min="0" max="10000" aria-label="{ty}: {t('kinds.count')}" bind:value={stock[ty]} /></td>
                                         <td><input class="hmm-input" type="text" maxlength="80" list="bat-kind-vendors" autocomplete="off" aria-label="{ty}: {t('change.vendor')}" placeholder={t('change.vendor.example')} bind:value={kinds[ty].vendor} onchange={() => loadProducts(kinds[ty]?.vendor ?? "")} /></td>
                                         <td><input class="hmm-input" type="text" maxlength="80" list="bat-kind-products-{ty}" autocomplete="off" aria-label="{ty}: {t('change.product')}" bind:value={kinds[ty].product} /></td>
                                         <td><input class="hmm-input bat-price-input" type="text" inputmode="decimal" maxlength="10" aria-label="{ty}: {t('change.price')}" placeholder={lang === 'de' ? '0,45' : '0.45'} bind:value={kinds[ty].price} aria-invalid={kindPrices[ty] !== undefined && (Number.isNaN(kindPrices[ty]) || (kindPrices[ty] as number) > 100000)} /></td>
-                                        <td><button type="button" class="bat-kind-clear" aria-label={t('kinds.clear.label', {type: ty})} disabled={!kinds[ty].vendor && !kinds[ty].product && !kinds[ty].price} onclick={() => clearKind(ty)}>{t('kinds.clear')}</button></td>
+                                        <td><button type="button" class="bat-kind-clear" aria-label={t('kinds.clear.label', {type: ty})} disabled={!kinds[ty].vendor && !kinds[ty].product && !kinds[ty].price && !stock[ty]} onclick={() => clearKind(ty)}>{t('kinds.clear')}</button></td>
                                     </tr>
                                 {/if}
                             {/each}

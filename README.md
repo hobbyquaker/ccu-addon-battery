@@ -157,12 +157,15 @@ Batteriegröße brauchen, gegen den Vorrat zu Hause gerechnet, und was zu kaufen
 kopierbar. Darunter die fälligen Geräte selbst.
 
 **Batterien im Vorrat:** Je Batteriegröße, die Ihre Geräte brauchen, können Sie eintragen, welche
-Batterien Sie gerade zu Hause haben – Hersteller, Typ und Preis pro Batterie, alles freiwillig.
+Batterien Sie gerade zu Hause haben – wie viele, Hersteller, Typ und Preis pro Batterie, alles
+freiwillig. Die Anzahl ist der Vorrat, den die Einkaufsliste abrechnet; hier steht sie für jede
+Größe, auch wenn gerade kein Gerät dieser Größe fällig ist und die Einkaufsliste sie nicht zeigt.
+Abgebucht wird beim Batteriewechsel nichts: Die Anzahl tragen Sie selbst nach.
 Der Dialog *Gewechselt …* schlägt genau diese Werte für jedes Fach dieser Größe vor; ohne Eintrag
 bleibt es bei den bisherigen Vorschlägen (Hersteller und Typ aus dem bisher Eingetragenen, der
 zuletzt gezahlte Preis). Nach dem nächsten Einkauf tragen Sie die neuen Batterien einfach darüber
-ein, *Leeren* entfernt den Eintrag. Es gibt je Größe nur diesen einen Eintrag, keine Liste der
-Einkäufe; die Stückzahl im Vorrat bleibt die Spalte *Vorrat* der Einkaufsliste. Die Einträge
+ein, *Leeren* leert die Zeile. Es gibt je Größe nur diesen einen Eintrag, keine Liste der
+Einkäufe; in der Einkaufsliste lässt sich die Anzahl ebenso ändern (Spalte *Vorrat*). Die Einträge
 stehen in den Einstellungen des Addons (`etc/battery.json`) und sind damit in jeder Sicherung des
 Systems.
 

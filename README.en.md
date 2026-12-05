@@ -151,12 +151,14 @@ set against the stock at home, and what to buy - copyable as a list. Below it th
 are due.
 
 **Batteries in stock (Batterien im Vorrat):** for every battery size your devices take you can
-enter which batteries you have at home now - vendor, product line and price per battery, all
-optional. The *Gewechselt …* (Changed…) dialog suggests exactly these for every slot of that size;
+enter which batteries you have at home now - how many, vendor, product line and price per
+battery, all optional. The count is the stock the shopping list takes off; it stands here for
+every size, also when no device of that size is due and the shopping list does not show it.
+Nothing is deducted when batteries are changed: you keep the count yourself. The *Gewechselt …* (Changed…) dialog suggests exactly these for every slot of that size;
 without an entry it keeps the usual suggestions (vendor and product line from what was entered
 before, the price last paid). After the next purchase just enter the new batteries over them,
-*Leeren* (Clear) removes the entry. There is one entry per size, no list of purchases; the number
-in stock stays the *Vorrat* (In stock) column of the shopping list. The entries live in the
+*Leeren* (Clear) empties the row. There is one entry per size, no list of purchases; the count
+can be changed in the shopping list as well (column *Vorrat*, In stock). The entries live in the
 addon's settings (`etc/battery.json`) and so are in every backup of the system.
 
 ### Statistics (Statistik)
