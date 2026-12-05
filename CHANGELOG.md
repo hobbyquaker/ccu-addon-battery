@@ -1,5 +1,21 @@
 # Changelog
 
+## [1.7.4] - 2026-12-05
+
+- **The stock of every battery size stays on the *Einkauf* (Shopping) tab.** The number in stock could only be
+  entered in the shopping list, and the list holds only the sizes a device needs within the period. After a battery
+  change, when no other device of that size was due, the size left the list and its stock with it: still saved, but
+  neither shown nor changeable. The table *Batterien im Vorrat* (Batteries in stock) now has an *Anzahl* (Count)
+  column for every size the devices take and every size with a stock; the shopping list's *Vorrat* (In stock) field
+  stays and changes the same number. *Leeren* (Clear) empties the whole row. A battery change still does not take
+  batteries off the stock; the count is yours to keep. (reported by Slice in the homematic-forum)
+- **CCU3, OpenCCU, piVCCU: the addon waits for the radio processes at its start.** It looked at every interface
+  process once, for two seconds, and left one that did not answer in time out until the addon restarted, with
+  nothing in the log - its devices were never recorded. The addon now waits up to 90 seconds for the radio
+  processes the system names in `/etc/config/InterfacesList.xml`, and its log (`/var/log/battery.log`) says which
+  interfaces it records and names one the system lists that is missing. (looked into after a report by Lueghi in
+  the homematic-forum of only Homematic IP devices being shown)
+
 ## [1.7.3] - 2026-12-04
 
 - **The low level set on the device counts.** A device's *Low-Bat.-Schwelle* (`LOW_BAT_LIMIT` on its maintenance
