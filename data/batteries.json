@@ -158,6 +158,11 @@
    "nominal_v": 3.0,
    "chemistry": "lithium-coin"
   },
+  "CR2477": {
+   "iec": "CR2477",
+   "nominal_v": 3.0,
+   "chemistry": "lithium-coin"
+  },
   "CR123A": {
    "iec": "CR17345",
    "nominal_v": 3.0,

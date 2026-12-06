@@ -11,7 +11,7 @@ for path in sys.argv[1:]:
     hits = []
     for pat in [r"(?:Versorgungsspannung|Spannungsversorgung|Supply voltage|Power supply|Batterien?)\s*:\s*[^:]{0,70}",
                 r"\d\s?[x×]\s?(?:1[,.]5|3|1[,.]2|9)\s?V[^:]{0,40}",
-                r"(?:LR03|LR6|LR06|LR14|LR20|LR44|CR2032|CR2016|CR2450|CR123A?|6LR61|Micro|Mignon|Baby)\b[^:]{0,30}"]:
+                r"(?:LR03|LR6|LR06|LR14|LR20|LR44|CR2032|CR2016|CR2450|CR2477|CR123A?|6LR61|Micro|Mignon|Baby)\b[^:]{0,30}"]:
         for m in re.finditer(pat, t, re.I):
             h = m.group(0).strip()
             if h not in hits: hits.append(h)

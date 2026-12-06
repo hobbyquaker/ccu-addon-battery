@@ -18,6 +18,7 @@ TYPES = {
     "CR2016": {"iec": "CR2016", "nominal_v": 3.0, "chemistry": "lithium-coin"},
     "CR2032": {"iec": "CR2032", "nominal_v": 3.0, "chemistry": "lithium-coin"},
     "CR2450": {"iec": "CR2450", "nominal_v": 3.0, "chemistry": "lithium-coin"},
+    "CR2477": {"iec": "CR2477", "nominal_v": 3.0, "chemistry": "lithium-coin"},
     "CR123A": {"iec": "CR17345", "nominal_v": 3.0, "chemistry": "lithium"},
     "fixed":  {"names": ["built in, not replaceable"], "nominal_v": 3.0, "chemistry": "lithium", "replaceable": False},
     "pack":   {"names": ["a device-specific rechargeable pack"], "nominal_v": 3.6, "chemistry": "nimh"},
@@ -87,7 +88,7 @@ def parse_supply(s):
         m = re.search(r"(\d)\s*x", t); return "battery", [{"count": int(m.group(1)) if m else 1, "type": "fixed", "replaceable": False}]
     if re.search(r"Akkupack|NiMH", t): return "rechargeable", [{"count": 1, "type": "pack", "note": t}]
     typ = None
-    for pat, ty in [(r"LR03|Micro|AAA", "AAA"), (r"LR0?6|Mignon|\bAA\b", "AA"), (r"LR14|Baby", "C"), (r"LR44", "LR44"), (r"CR2032", "CR2032"), (r"CR2016", "CR2016"), (r"CR2450", "CR2450")]:
+    for pat, ty in [(r"LR03|Micro|AAA", "AAA"), (r"LR0?6|Mignon|\bAA\b", "AA"), (r"LR14|Baby", "C"), (r"LR44", "LR44"), (r"CR2032", "CR2032"), (r"CR2016", "CR2016"), (r"CR2450", "CR2450"), (r"CR2477", "CR2477")]:
         if re.search(pat, t): typ = ty; break
     if typ:
         m = re.search(r"(\d)\s*x", t)

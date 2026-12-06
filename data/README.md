@@ -90,7 +90,7 @@ that have no row. Exit 1 on an error; warnings fail only with `--strict`.
   (HmIP-Wired / BidCos-Wired, 24 V from the bus), `host` (powered by the drive it is built into, e.g. HmIP-MOD-HO).
   `battery` and `rechargeable` always carry `slots`; `battery-or-dc` does where the cells are defined.
 - **`slots`:** `count` × `type`. Types are the keys of `types`: `AA`, `AAA`, `C`, `D`, `9V`, `LR44`, `CR2016`,
-  `CR2032`, `CR2450`, `CR123A`, `fixed` (built in, not replaceable), `pack` (a device-specific rechargeable pack),
+  `CR2032`, `CR2450`, `CR2477`, `CR123A`, `fixed` (built in, not replaceable), `pack` (a device-specific rechargeable pack),
   `lead12V`. A slot may override `chemistry` (e.g. `nimh` where the manufacturer ships rechargeables) and carries
   `replaceable: false` for `fixed`.
 - **`voltage`:** the datapoint that carries the battery voltage — `0/OPERATING_VOLTAGE` (HmIP), `4/BATTERY_STATE`
