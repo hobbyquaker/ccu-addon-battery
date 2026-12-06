@@ -1,5 +1,32 @@
 # Changelog
 
+## [1.7.6] - 2026-12-06
+
+- **A forecast notice comes once, not every quarter of an hour.** The notice that a device's batteries are due
+  soon (or due) was told apart by its forecast date, and a date from the voltage trend moved with every check: each
+  check sent the notice again. It is now one notice while the device keeps its batteries, repeated after a week at
+  the earliest, however the date moves; new batteries start over. The trend's date now counts from the newest
+  voltage reading. (reported by Werner in the homematic-forum)
+- **One voltage step is no trend.** Most devices report their voltage in steps of 0.1 V, and a single step down
+  (2.80 V to 2.70 V) made a straight line that reached the low level within weeks: a thermostat at 2.70 V of
+  2.20 V counted as due in 48 days. The trend now needs at least three different voltages in its window before it pulls
+  the date forward. (reported by Werner in the homematic-forum)
+- **The low level set on the device beats the level of your own batteries.** Batteries given to a device or to a
+  whole type under *Batterien bearbeiten…* (Edit batteries…) computed the low level from their cells (a CR2450:
+  2.40 V) and hid the device's *Low-Bat.-Schwelle* (`LOW_BAT_LIMIT`). The order is now: your own low level, the
+  limit set on the device, the level of your own batteries, the battery table. The device page names the cells'
+  level beside the device's (*am Gerät eingestellt, eigene Batterien 2,40 V*). (reported by Werner in the
+  homematic-forum)
+- **An own low level.** *Batterien bearbeiten…* has a *Leer-Schwelle* (low level) field, per device or for every
+  device of the model; empty means automatic. It wins over everything else: for a self-built device whose firmware
+  has a limit of its own that it does not offer as `LOW_BAT_LIMIT` (the HB-Sec-RHS-3, for one). The device page says
+  *leer: eigener Wert* (low: your own value). (after a report by Werner in the homematic-forum)
+- **CR2477** in the battery types (3 V lithium coin cell). (requested by Werner in the homematic-forum)
+- **API:** an override takes `low` (0.5-15 V); a profile's `low_source` may be `user`, and `low_override` carries
+  the own batteries' level beside the device's; a forecast's `trend` has `levels`, and its `reach_low_at` is absent
+  below three. A due or soon notice's `key` is the device and when its batteries went in. See
+  [docs/api.md](docs/api.md).
+
 ## [1.7.5] - 2026-12-05
 
 - **A battery change takes its batteries off the stock.** Every change recorded with *Gewechselt …* (Changed…)
