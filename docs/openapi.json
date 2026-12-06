@@ -46,7 +46,7 @@
      },
      "type": {
       "type": "string",
-      "description": "a key of the battery table's types: AA, AAA, C, D, 9V, LR44, CR2016, CR2032, CR2450, CR123A, fixed, pack, lead12V"
+      "description": "a key of the battery table's types: AA, AAA, C, D, 9V, LR44, CR2016, CR2032, CR2450, CR2477, CR123A, fixed, pack, lead12V"
      },
      "chemistry": {
       "type": "string"
@@ -122,6 +122,24 @@
      "preset": {
       "type": "string",
       "description": "the preset the slots come from (an override named it and no layer above set its own slots); absent otherwise"
+     },
+     "low_source": {
+      "type": "string",
+      "enum": [
+       "user",
+       "device",
+       "override",
+       "table"
+      ],
+      "description": "where low comes from, in this order: the user's own low level (an override's low), the LOW_BAT_LIMIT set on the device, the user's own slots or chemistry (count x per-cell), the battery table's default or count x per-cell"
+     },
+     "low_table": {
+      "type": "number",
+      "description": "the battery table's low level, when the device's own setting (low_source device) differs from it"
+     },
+     "low_override": {
+      "type": "number",
+      "description": "the level of the user's own slots or chemistry, when the device's own setting (low_source device) differs from it"
      }
     }
    },
@@ -151,6 +169,12 @@
      },
      "outdoor": {
       "type": "boolean"
+     },
+     "low": {
+      "type": "number",
+      "minimum": 0.5,
+      "maximum": 15,
+      "description": "the user's own low level, V: it wins over the LOW_BAT_LIMIT set on the device and over the level of the slots (a self-built device whose firmware has a limit the interface does not tell)"
      }
     },
     "additionalProperties": false
@@ -1007,9 +1031,13 @@
      "span_days": {
       "type": "number"
      },
+     "levels": {
+      "type": "integer",
+      "description": "the number of different voltages in the window"
+     },
      "reach_low_at": {
       "type": "integer",
-      "description": "when the line meets the device's low level (ms); absent when it does not fall"
+      "description": "when the line meets the device's low level (ms), counted from the newest sample; absent when it does not fall, or when the window holds fewer than three different voltages (one 0.1 V step is no trend)"
      }
     }
    },

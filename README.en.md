@@ -36,7 +36,8 @@ and language):
   forecast behind it is in the Devices table's *Due* column: the expected life is the median of
   the device's own lives, with fewer than two the median of its model here, else the battery
   table's figure; due is the last change plus that minus a fortnight, pulled forward when the
-  voltage trend of the last weeks reaches the low level earlier.
+  voltage trend of the last weeks reaches the low level earlier. A trend needs at least three
+  different voltages: a single 0.1 V step is none yet.
 - **Statistics:** the last twelve months in numbers, the devices with the shortest lives, the life
   per model and per size, and the exports.
 
@@ -47,7 +48,8 @@ openccu-lite.
 
 **Notifications:** over [ntfy](https://ntfy.sh) or a webhook of yours, the addon tells you when a
 device reports a low battery or its voltage reaches the low level, a change is due or due soon, or a detected change waits in the
-inbox - each once, and again only after a week. The system itself offers an addon no channel
+inbox - each once, and again only after a week; that a change is due or due soon is the same
+notice while the device keeps its batteries, even when the forecast's date moves. The system itself offers an addon no channel
 yet; once it does, it becomes a third one here.
 
 ## A walk through the pages
@@ -243,15 +245,18 @@ of two things holds - the current values are compared, nothing has to be watched
 - **the device says so:** its own low-battery flag (`LOW_BAT`, `LOWBAT` on channel 0) is set. The
   device decides that by its own limit; self-built devices (HB-…) have the flag as well;
 - **the voltage has reached the low level:** the last reported voltage is at or below the *low*
-  level the device page shows (*Fresh / low*). That level is, in this order: with batteries or a
-  cell chemistry set under *Batterien bearbeiten…*, the number of cells times the level of their
-  kind (*your own setting*); otherwise the limit set on the device (*Low-Bat.-Schwelle* on its
-  maintenance channel, `LOW_BAT_LIMIT`), which the addon reads from the device - when it is learned,
-  once a day and after the device took a changed configuration (*set on the device*); otherwise the
+  level the device page shows (*Fresh / low*). That level is, in this order: a *low level* entered
+  under *Batterien bearbeiten…* (*your own value*); otherwise the limit set on the device
+  (*Low-Bat.-Schwelle* on its maintenance channel, `LOW_BAT_LIMIT`), which the addon reads from the
+  device - when it is learned, once a day and after the device took a changed configuration (*set on
+  the device*); otherwise, with batteries or a cell chemistry set under *Batterien bearbeiten…*, the
+  number of cells times the level of their kind (*your own setting*); otherwise the
   model's default limit from the battery table, and where it has none, the number of cells times
   the level of their kind (1.1 V per alkaline cell, so 1.10 V for 1× AA and 2.20 V for 2× AA;
   *from the battery table*). The device page names the source after the value; the forecast and
-  the shopping list use the same level. So a device whose own flag has a limit that does not fit its
+  the shopping list use the same level. A self-built device whose firmware has a limit of its own
+  that it does not offer as `LOW_BAT_LIMIT` gets that limit as its own *low level*, for itself or
+  for every device of its type. So a device whose own flag has a limit that does not fit its
   cells, or that never raises it, is still found - also when it was at that voltage before the
   addon was installed. The device page then says that the low level is reached and the device
   itself reports no low battery.

@@ -38,7 +38,8 @@ mit dessen Design und Sprache):
   Haltedauer ist der Median der eigenen Haltedauern des Geräts, bei weniger als zwei der Median
   seines Modells hier, sonst die Angabe der Batterietabelle; fällig ist der letzte Wechsel plus
   diese Dauer minus zwei Wochen, vorgezogen, wenn der Spannungstrend der letzten Wochen die
-  Leer-Schwelle früher erreicht.
+  Leer-Schwelle früher erreicht. Ein Trend braucht mindestens drei verschiedene Spannungswerte:
+  eine einzelne Stufe von 0,1 V ist noch keiner.
 - **Statistik:** die letzten zwölf Monate in Zahlen, die Geräte mit den kürzesten Haltedauern, die
   Haltedauer je Modell und je Größe, und die Exporte.
 
@@ -49,7 +50,9 @@ Dienststeuerung und Protokoll sind auf openccu-lite die Seiten des Systems selbs
 
 **Benachrichtigungen:** über [ntfy](https://ntfy.sh) oder einen eigenen Webhook meldet das Addon,
 wenn ein Gerät eine leere Batterie meldet oder seine Spannung die Leer-Schwelle erreicht, ein Wechsel fällig oder bald fällig ist oder ein
-erkannter Wechsel im Eingang wartet – jede Meldung einmal und frühestens nach einer Woche erneut.
+erkannter Wechsel im Eingang wartet – jede Meldung einmal und frühestens nach einer Woche erneut;
+dass ein Wechsel fällig oder bald fällig ist, gilt als dieselbe Meldung, solange das Gerät seine
+Batterien behält, auch wenn sich das vorhergesagte Datum verschiebt.
 Das System selbst bietet einem Addon noch keinen Kanal; sobald es einen hat, wird er hier der
 dritte.
 
@@ -262,14 +265,17 @@ beobachtet werden:
   (HB-…) haben diese Meldung;
 - **die Spannung hat die Leer-Schwelle erreicht:** die zuletzt gemeldete Spannung liegt auf oder
   unter dem Wert *leer*, den die Geräteseite zeigt (*Frisch / leer*). Dieser Wert ist, in dieser
-  Reihenfolge: mit unter *Batterien bearbeiten…* gesetzten Batterien oder Zellenarten die Zellenzahl
-  mal dem Wert der Zellenart (*eigene Einstellung*); sonst die am Gerät eingestellte Schwelle
-  (*Low-Bat.-Schwelle* im Wartungskanal, `LOW_BAT_LIMIT`), die das Addon vom Gerät liest – beim
-  Anlernen, einmal am Tag und nachdem das Gerät eine geänderte Einstellung übernommen hat (*am Gerät
-  eingestellt*); sonst die Standard-Schwelle des Modells aus der Batterietabelle, und wo die keine
+  Reihenfolge: eine unter *Batterien bearbeiten…* eingetragene *Leer-Schwelle* (*eigener Wert*);
+  sonst die am Gerät eingestellte Schwelle (*Low-Bat.-Schwelle* im Wartungskanal, `LOW_BAT_LIMIT`),
+  die das Addon vom Gerät liest – beim Anlernen, einmal am Tag und nachdem das Gerät eine geänderte
+  Einstellung übernommen hat (*am Gerät eingestellt*); sonst mit unter *Batterien bearbeiten…*
+  gesetzten Batterien oder Zellenarten die Zellenzahl mal dem Wert der Zellenart (*eigene
+  Einstellung*); sonst die Standard-Schwelle des Modells aus der Batterietabelle, und wo die keine
   kennt, die Zellenzahl mal dem Wert der Zellenart (1,1 V je Alkaline-Zelle, also 1,10 V bei 1× AA
   und 2,20 V bei 2× AA; *aus der Batterietabelle*). Die Geräteseite nennt hinter dem Wert, woher er
-  kommt; Vorhersage und Einkaufsliste rechnen mit demselben Wert. So wird auch ein Gerät
+  kommt; Vorhersage und Einkaufsliste rechnen mit demselben Wert. Ein selbstgebautes Gerät, dessen
+  Firmware eine eigene Schwelle hat, die es nicht als `LOW_BAT_LIMIT` anbietet, bekommt diese als
+  eigene *Leer-Schwelle*, für sich oder für alle Geräte seines Typs. So wird auch ein Gerät
   gefunden, dessen eigene Meldung eine Schwelle hat, die nicht zu seinen Zellen passt, oder das
   sie nie setzt – auch wenn es diese Spannung schon hatte, bevor das Addon installiert wurde. Die
   Geräteseite sagt dann, dass die Leer-Schwelle erreicht ist und das Gerät selbst keine leere
