@@ -1,5 +1,15 @@
 # Changelog
 
+## [1.7.7] - 2026-12-06
+
+- **The menu bar looks like Logic's and Homematic Manager's.** The app's bar is now the bar of the shared UI kit
+  (occulite-ui 0.3.1): the name, the pages as tabs as tall as the bar on its own ground, the version and, outside
+  the openccu-lite shell, the theme switch at the right; on a phone the tabs take a second line. Choosing *Geräte*
+  (Devices) again from a device's page leads back to the list. The pictures in the README show the new bar.
+- **UI kit 0.1.0 -> 0.3.1:** a dialog opened again right after closing it no longer closes by itself; a table's
+  header band keeps its full height in a short table; text in the tables sorts the same on every browser
+  (German collation).
+
 ## [1.7.6] - 2026-12-06
 
 - **A forecast notice comes once, not every quarter of an hour.** The notice that a device's batteries are due
