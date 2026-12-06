@@ -4,6 +4,7 @@ import type {Catalogue} from 'occulite-ui/i18n';
 // own component strings come from occulite-ui.
 export const MESSAGES: Catalogue = {
     Battery: {de: 'Batterie', en: 'Battery'},
+    'Version {v}': {de: 'Version {v}', en: 'Version {v}'},
     Devices: {de: 'Geräte', en: 'Devices'},
     Storage: {de: 'Speicherort', en: 'Storage'},
     Name: {de: 'Name', en: 'Name'},

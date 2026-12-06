@@ -15,30 +15,12 @@ body,
     min-height: 0;
 }
 
-.bat-header {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    padding: 6px 12px 0;
-    flex-wrap: wrap;
-}
-
-.bat-header h1 {
-    font-size: 1.05rem;
-    font-weight: 600;
-    margin: 0 4px 0 0;
-}
-
-.bat-header .bat-spacer {
-    flex: 1;
-}
-
 .bat-page {
     flex: 1;
     min-height: 0;
     display: flex;
     flex-direction: column;
-    padding: 8px 12px 12px;
+    padding: 10px 10px 12px;
 }
 
 .bat-table {
@@ -853,13 +835,6 @@ button.bat-link.bat-truncate {
 }
 
 /* five tabs are wider than a small phone: the tab strip scrolls in itself, not the page */
-.bat-header .hmm-tabs {
-    min-width: 0;
-    max-width: 100%;
-    overflow-x: auto;
-    scrollbar-width: thin;
-}
-
 .bat-low-input {
     width: 5.5em;
 }

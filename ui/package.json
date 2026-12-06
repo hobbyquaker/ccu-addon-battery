@@ -19,7 +19,7 @@
   },
   "dependencies": {
     "ccu-addon-kit": "github:hobbyquaker/ccu-addon-kit#501a78d",
-    "occulite-ui": "^0.1.0",
+    "occulite-ui": "^0.3.1",
     "svelte": "^5.57.0",
     "uplot": "^1.6.32"
   },
