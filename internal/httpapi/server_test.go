@@ -17,6 +17,7 @@ import (
 	"github.com/hobbyquaker/ccu-addon-battery/docs"
 	"github.com/hobbyquaker/ccu-addon-battery/internal/changes"
 	"github.com/hobbyquaker/ccu-addon-battery/internal/devimg"
+	"github.com/hobbyquaker/ccu-addon-battery/internal/forecast"
 	"github.com/hobbyquaker/ccu-addon-battery/internal/notify"
 	"github.com/hobbyquaker/ccu-addon-battery/internal/recorder"
 	"github.com/hobbyquaker/ccu-addon-battery/internal/settings"
@@ -796,5 +797,57 @@ func TestVoltageLowAPI(t *testing.T) {
 	}
 	if len(low) != 1 || !strings.HasPrefix(low[0], "WRC2: ") || !strings.Contains(low[0], "2.00 V") && !strings.Contains(low[0], "2,00 V") {
 		t.Fatalf("low notices: %q", low)
+	}
+}
+
+// A due or soon notice is keyed by the device and its current batteries, not by the date: the
+// trend's date moved with every evaluation, and each new key rang again (the forum's thermostat,
+// "due in 48 days" nearly every hour). A new set of batteries is a new notice.
+func TestDeviceEventKey(t *testing.T) {
+	d := DeviceForecast{Interface: "HmIP-RF", Address: "TRV", Name: "TH Kueche unten", Model: "HmIP-eTRV-B-2 R4M", Forecast: forecast.Result{State: forecast.StateSoon, DueAt: 1000, DaysLeft: 48}}
+	a, ok := deviceEvent("de", "/addons/battery", d)
+	if !ok || a.Kind != "soon" || !strings.Contains(a.Text, "48 Tagen") {
+		t.Fatalf("soon: %+v", a)
+	}
+	d.Forecast.DueAt, d.Forecast.DaysLeft = 2000, 47.9
+	if b, _ := deviceEvent("de", "/addons/battery", d); b.Key != a.Key {
+		t.Fatalf("the key moved with the date: %q -> %q", a.Key, b.Key)
+	}
+	d.since = 5000
+	if c, _ := deviceEvent("de", "/addons/battery", d); c.Key == a.Key {
+		t.Fatalf("new batteries kept the key: %q", c.Key)
+	}
+	d.Forecast.State = forecast.StateDue
+	if e, _ := deviceEvent("en", "/addons/battery", d); e.Kind != "due" || e.Key != "HmIP-RF.TRV|5000" {
+		t.Fatalf("due: %+v", e)
+	}
+	for _, s := range []string{forecast.StateOK, forecast.StateUnknown} {
+		d.Forecast.State = s
+		if _, ok := deviceEvent("en", "", d); ok {
+			t.Fatalf("a notice for %s", s)
+		}
+	}
+	// through the notifier: four evaluations with a moving date send one notice
+	var mu sync.Mutex
+	posts := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		posts++
+		mu.Unlock()
+	}))
+	defer srv.Close()
+	n := notify.New(func() settings.Notify {
+		return settings.Notify{Channel: "webhook", URL: srv.URL, Events: []string{"soon"}, Language: "de"}
+	}, nil)
+	d.Forecast.State = forecast.StateSoon
+	for i := 0; i < 4; i++ {
+		d.Forecast.DueAt += 15 * 60 * 1000
+		e, _ := deviceEvent("de", "", d)
+		n.Dispatch(context.Background(), []notify.Event{e})
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if posts != 1 {
+		t.Fatalf("%d notices for one forecast", posts)
 	}
 }

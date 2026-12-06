@@ -34,6 +34,7 @@ type DeviceForecast struct {
 	Voltage    *float64        `json:"voltage"`
 	Forecast   forecast.Result `json:"forecast"`
 	low        float64         // the profile's low level, for the notice
+	since      int64           // when the current batteries went in (0: no change recorded), for the notice's key
 }
 
 var stateRank = map[string]int{forecast.StateLow: 0, forecast.StateDue: 1, forecast.StateSoon: 2, forecast.StateOK: 3, forecast.StateUnknown: 4}
@@ -70,9 +71,11 @@ func (o Options) forecasts(ctx context.Context, lang string, soonDays float64) (
 		}
 		key := v.Interface + "." + v.Address
 		in := forecast.Input{Profile: v.Profile, Model: models[strings.ToLower(v.Model)], Now: now, LowBat: v.LowBat != nil && *v.LowBat || v.VoltageLow}
+		var since int64
 		if l, ok := st.Devices[key]; ok {
 			life := l
 			in.Life = &life
+			since = l.RunningSince
 		}
 		if v.VoltageDP != "" {
 			samples, err := o.Store.Samples(ctx, v.Interface, v.Address, now.Add(-forecast.TrendWindow).UnixMilli(), now.UnixMilli())
@@ -80,7 +83,7 @@ func (o Options) forecasts(ctx context.Context, lang string, soonDays float64) (
 				in.Samples = samples
 			}
 		}
-		d := DeviceForecast{Interface: v.Interface, Address: v.Address, Name: v.Name, Rooms: v.Rooms, Model: v.Model, Image: o.image(v.Model), Slots: v.Profile.Slots, LowBat: v.LowBat != nil && *v.LowBat, VoltageLow: v.VoltageLow, Voltage: v.Voltage, Forecast: forecast.Compute(in, soonDays), low: v.Profile.Low}
+		d := DeviceForecast{Interface: v.Interface, Address: v.Address, Name: v.Name, Rooms: v.Rooms, Model: v.Model, Image: o.image(v.Model), Slots: v.Profile.Slots, LowBat: v.LowBat != nil && *v.LowBat, VoltageLow: v.VoltageLow, Voltage: v.Voltage, Forecast: forecast.Compute(in, soonDays), low: v.Profile.Low, since: since}
 		if d.Slots == nil {
 			d.Slots = []batteries.Slot{}
 		}
@@ -271,30 +274,7 @@ func (o Options) Events(ctx context.Context) []notify.Event {
 	list, err := o.forecasts(ctx, lang, float64(s.Shopping.Days))
 	if err == nil {
 		for _, d := range list {
-			name := d.Name
-			if name == "" {
-				name = d.Address
-			}
-			p := map[string]string{"name": name, "model": d.Model, "days": strconv.Itoa(int(absF(d.Forecast.DaysLeft)))}
-			key := d.Interface + "." + d.Address
-			base := notify.Event{Device: d.Address, Name: name, Model: d.Model, Link: o.BasePath + "/"}
-			switch d.Forecast.State {
-			case forecast.StateLow:
-				e := base
-				e.Kind, e.Key, e.Title, e.Text = "low", key, notify.Text(lang, "low.title", p), notify.Text(lang, "low.text", p)
-				if !d.LowBat && d.VoltageLow && d.Voltage != nil {
-					// the addon's own finding: the device's flag is not set (or it has none)
-					p["voltage"], p["low"] = notify.Volts(lang, *d.Voltage), notify.Volts(lang, d.low)
-					e.Text = notify.Text(lang, "low.voltage.text", p)
-				}
-				out = append(out, e)
-			case forecast.StateDue:
-				e := base
-				e.Kind, e.Key, e.Title, e.Text = "due", key+"|"+strconv.FormatInt(d.Forecast.DueAt, 10), notify.Text(lang, "due.title", p), notify.Text(lang, "due.text", p)
-				out = append(out, e)
-			case forecast.StateSoon:
-				e := base
-				e.Kind, e.Key, e.Title, e.Text = "soon", key+"|"+strconv.FormatInt(d.Forecast.DueAt, 10), notify.Text(lang, "soon.title", p), notify.Text(lang, "soon.text", p)
+			if e, ok := deviceEvent(lang, o.BasePath, d); ok {
 				out = append(out, e)
 			}
 		}
@@ -312,6 +292,37 @@ func (o Options) Events(ctx context.Context) []notify.Event {
 		}
 	}
 	return out
+}
+
+// deviceEvent is the notice of one device's forecast state (false for ok and unknown). The key of
+// a due or soon notice is the device and its current batteries (since when they are in), not the
+// date: a date from the voltage trend moves with every new sample, and a key with the date in it
+// rang again at every evaluation. So one notice per state and set of batteries, repeated only
+// after notify.Repeat; a change of batteries starts over.
+func deviceEvent(lang, basePath string, d DeviceForecast) (notify.Event, bool) {
+	name := d.Name
+	if name == "" {
+		name = d.Address
+	}
+	p := map[string]string{"name": name, "model": d.Model, "days": strconv.Itoa(int(absF(d.Forecast.DaysLeft)))}
+	key := d.Interface + "." + d.Address
+	e := notify.Event{Device: d.Address, Name: name, Model: d.Model, Link: basePath + "/"}
+	switch d.Forecast.State {
+	case forecast.StateLow:
+		e.Kind, e.Key, e.Title, e.Text = "low", key, notify.Text(lang, "low.title", p), notify.Text(lang, "low.text", p)
+		if !d.LowBat && d.VoltageLow && d.Voltage != nil {
+			// the addon's own finding: the device's flag is not set (or it has none)
+			p["voltage"], p["low"] = notify.Volts(lang, *d.Voltage), notify.Volts(lang, d.low)
+			e.Text = notify.Text(lang, "low.voltage.text", p)
+		}
+	case forecast.StateDue:
+		e.Kind, e.Key, e.Title, e.Text = "due", key+"|"+strconv.FormatInt(d.since, 10), notify.Text(lang, "due.title", p), notify.Text(lang, "due.text", p)
+	case forecast.StateSoon:
+		e.Kind, e.Key, e.Title, e.Text = "soon", key+"|"+strconv.FormatInt(d.since, 10), notify.Text(lang, "soon.title", p), notify.Text(lang, "soon.text", p)
+	default:
+		return e, false
+	}
+	return e, true
 }
 
 func absF(f float64) float64 {

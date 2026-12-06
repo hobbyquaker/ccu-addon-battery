@@ -33,8 +33,9 @@ const metaKey = "notify.sent"
 type Event struct {
 	// Kind is low, due, soon, inbox or test.
 	Kind string `json:"kind"`
-	// Key tells the same notice from a new one: the device plus, for due, its due date; for the
-	// inbox the newest pending change's id.
+	// Key tells the same notice from a new one: the device plus, for due and soon, since when its
+	// current batteries are in (not the date, which a voltage trend moves); for the inbox the
+	// newest pending change's id.
 	Key string `json:"key"`
 	// Title and Text in the user's language.
 	Title string `json:"title"`

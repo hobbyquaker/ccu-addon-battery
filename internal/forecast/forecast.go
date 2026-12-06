@@ -2,7 +2,8 @@
 // the device's own past lives, with fewer than two the median of its model in this installation,
 // else the battery table's typical life; due = the last change + the expected life - 14 days,
 // pulled forward when the voltage trend of the last weeks reaches the device's low level
-// earlier. Pure functions; the page and the notifier call Compute with what they have.
+// earlier - once the window holds at least three different voltages (TrendMinLevels). Pure
+// functions; the page and the notifier call Compute with what they have.
 package forecast
 
 import (
@@ -24,6 +25,11 @@ const (
 	TrendWindow      = 60 * 24 * time.Hour
 	TrendMinPoints   = 6
 	TrendMinSpanDays = 14.0
+	// TrendMinLevels is how many different voltages the window must hold before the line may
+	// set a date: most devices report in 0.1 V steps, and one step down (two plateaus) is a
+	// slope of a single reading - a thermostat at 2.70 V was "due in 48 days" from it. Two
+	// steps (three levels) are a trend.
+	TrendMinLevels = 3
 )
 
 // Input is what Compute needs for one device.
@@ -47,7 +53,10 @@ type Trend struct {
 	MVPerDay float64 `json:"mv_per_day"`
 	Points   int     `json:"points"`
 	SpanDays float64 `json:"span_days"`
-	// ReachLowAt is when the line meets the device's low level; 0 when it does not fall.
+	// Levels is the number of different voltages in the window.
+	Levels int `json:"levels"`
+	// ReachLowAt is when the line meets the device's low level; 0 when it does not fall, or
+	// when the window holds fewer than TrendMinLevels voltages.
 	ReachLowAt int64 `json:"reach_low_at,omitempty"`
 }
 
@@ -129,10 +138,12 @@ func Compute(in Input, soonDays float64) Result {
 func trend(samples []store.Sample, low float64, nowMs int64) *Trend {
 	from := nowMs - TrendWindow.Milliseconds()
 	var xs, ys []float64
+	var lastTS int64
 	for _, s := range samples {
 		if s.Voltage == nil || s.TS < from || s.TS > nowMs {
 			continue
 		}
+		lastTS = s.TS
 		xs = append(xs, float64(s.TS-from)/dayMs)
 		ys = append(ys, *s.Voltage)
 	}
@@ -157,14 +168,22 @@ func trend(samples []store.Sample, low float64, nowMs int64) *Trend {
 	}
 	slope := (float64(n)*sxy - sx*sy) / den // V per day
 	intercept := (sy - slope*sx) / float64(n)
-	t := &Trend{MVPerDay: math.Round(slope*1000*100) / 100, Points: n, SpanDays: math.Round(span*10) / 10}
-	if slope < 0 && low > 0 {
-		// the day (since from) the line meets low, from the fitted line's value today
-		today := xs[n-1]
-		vToday := intercept + slope*today
-		if vToday > low {
-			days := (vToday - low) / -slope
-			t.ReachLowAt = nowMs + int64(days*dayMs)
+	levels := map[float64]bool{}
+	for _, y := range ys {
+		levels[math.Round(y*1000)] = true // to the mV: a float read twice is the same level
+	}
+	t := &Trend{MVPerDay: math.Round(slope*1000*100) / 100, Points: n, SpanDays: math.Round(span*10) / 10, Levels: len(levels)}
+	if slope < 0 && low > 0 && len(levels) >= TrendMinLevels {
+		// the day the line meets low, from the fitted line's value at the newest sample: the date
+		// stays where it is until the next sample, instead of moving with every evaluation
+		last := xs[n-1]
+		vLast := intercept + slope*last
+		if vLast > low {
+			days := (vLast - low) / -slope
+			t.ReachLowAt = lastTS + int64(days*dayMs)
+			if t.ReachLowAt < nowMs {
+				t.ReachLowAt = nowMs
+			}
 		} else {
 			t.ReachLowAt = nowMs
 		}

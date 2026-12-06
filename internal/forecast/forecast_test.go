@@ -98,3 +98,51 @@ func TestTrend(t *testing.T) {
 		t.Errorf("below low: %+v", r)
 	}
 }
+
+// The forum's thermostat: 2.80 V for a week, one 0.1 V step to 2.70 V, flat since (daily
+// points, two plateaus). A single step is no trend: no date from it, and without a recorded
+// change no date at all - before, it said "due in 48 days" and the notice rang on.
+func TestTrendNeedsThreeLevels(t *testing.T) {
+	now := time.UnixMilli(ms(1000))
+	var steps []store.Sample
+	for d := 14.0; d >= 0; d-- {
+		v := 2.70
+		if d > 8 {
+			v = 2.80
+		}
+		steps = append(steps, store.Sample{TS: ms(1000-d) - 3600*1000, Voltage: f(v)})
+	}
+	r := Compute(Input{Profile: batteries.Profile{Low: 2.2, LifeYears: 2}, Samples: steps, Now: now}, 60)
+	if r.Trend == nil || r.Trend.Levels != 2 || r.Trend.ReachLowAt != 0 || r.Trend.MVPerDay >= 0 {
+		t.Fatalf("one step: %+v", r.Trend)
+	}
+	if r.State != StateUnknown || r.DueAt != 0 || r.Basis != "table" {
+		t.Errorf("one step, no change recorded: %+v", r)
+	}
+	// with a recorded change the table's date stands, the step does not pull it forward
+	r = Compute(Input{Profile: batteries.Profile{Low: 2.2, LifeYears: 2}, Life: &stats.DeviceLife{RunningSince: ms(900)}, Samples: steps, Now: now}, 60)
+	if r.Basis != "table" || r.DueAt != ms(900)+ms(731-Margin) {
+		t.Errorf("one step, a recorded change: %+v", r)
+	}
+	// a second step down is a trend
+	var stairs []store.Sample
+	for d := 21.0; d >= 0; d-- {
+		v := 2.60
+		switch {
+		case d > 14:
+			v = 2.80
+		case d > 7:
+			v = 2.70
+		}
+		stairs = append(stairs, store.Sample{TS: ms(1000-d) - 3600*1000, Voltage: f(v)})
+	}
+	r = Compute(Input{Profile: batteries.Profile{Low: 2.2}, Samples: stairs, Now: now}, 60)
+	if r.Trend == nil || r.Trend.Levels != 3 || r.Trend.ReachLowAt == 0 || r.Basis != "trend" {
+		t.Fatalf("two steps: %+v %+v", r, r.Trend)
+	}
+	// the date counts from the newest sample: a quarter of an hour later it is the same date
+	later := Compute(Input{Profile: batteries.Profile{Low: 2.2}, Samples: stairs, Now: now.Add(15 * time.Minute)}, 60)
+	if later.DueAt != r.DueAt {
+		t.Errorf("the date moved with the clock: %d -> %d", r.DueAt, later.DueAt)
+	}
+}
