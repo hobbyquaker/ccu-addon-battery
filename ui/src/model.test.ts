@@ -245,8 +245,8 @@ describe('the battery editor', () => {
     const none = baselineOf(null);
 
     it('fills the fields from the override over its baseline', () => {
-        expect(profileForm(wrc2, null)).toEqual({preset: '', power: 'battery', slots: [{count: 2, type: 'AAA'}], chemistry: '', rechargeable: false, outdoor: false});
-        expect(profileForm(wrc2, {slots: [{count: 2, type: 'AA'}], outdoor: true, rechargeable: true})).toEqual({preset: '', power: 'battery', slots: [{count: 2, type: 'AA'}], chemistry: '', rechargeable: true, outdoor: true});
+        expect(profileForm(wrc2, null)).toEqual({preset: '', power: 'battery', slots: [{count: 2, type: 'AAA'}], chemistry: '', rechargeable: false, outdoor: false, low: null});
+        expect(profileForm(wrc2, {slots: [{count: 2, type: 'AA'}], outdoor: true, rechargeable: true})).toEqual({preset: '', power: 'battery', slots: [{count: 2, type: 'AA'}], chemistry: '', rechargeable: true, outdoor: true, low: null});
     });
 
     it('a model the table lacks: prefilled with what the device shows (a guess), unknown otherwise', () => {
@@ -260,17 +260,33 @@ describe('the battery editor', () => {
         expect(overrideOf({...profileForm(wrc2, null), outdoor: true}, wrc2)).toEqual({outdoor: true});
         expect(overrideOf({...profileForm(wrc2, null), slots: [{count: 2, type: 'AA'}]}, wrc2)).toEqual({slots: [{count: 2, type: 'AA'}]});
         expect(overrideOf({...profileForm(wrc2, null), rechargeable: true, chemistry: 'lithium-aa'}, wrc2)).toEqual({chemistry: 'lithium-aa', rechargeable: true});
-        expect(overrideOf({preset: '', power: 'battery', slots: [{count: 1, type: 'CR2032'}], chemistry: '', rechargeable: false, outdoor: false}, none)).toEqual({power: 'battery', slots: [{count: 1, type: 'CR2032'}]});
+        expect(overrideOf({preset: '', power: 'battery', slots: [{count: 1, type: 'CR2032'}], chemistry: '', rechargeable: false, outdoor: false, low: null}, none)).toEqual({power: 'battery', slots: [{count: 1, type: 'CR2032'}]});
+    });
+
+    it('an own low level: written rounded to 10 mV, read back, refused out of range', () => {
+        expect(overrideOf({...profileForm(wrc2, null), low: 2.2}, wrc2)).toEqual({low: 2.2});
+        expect(overrideOf({...profileForm(wrc2, null), low: 2.2049}, wrc2)).toEqual({low: 2.2});
+        expect(profileForm(wrc2, {low: 2.25}).low).toBe(2.25);
+        // emptied: automatic again
+        expect(overrideOf({...profileForm(wrc2, {low: 2.25}), low: null}, wrc2)).toBeNull();
+        const valid = (low: number | null) => profileFormValid({...profileForm(wrc2, null), low}, ['AAA']);
+        expect(valid(null)).toBe(true);
+        expect(valid(2.2)).toBe(true);
+        expect(valid(0.4)).toBe(false);
+        expect(valid(15.5)).toBe(false);
+        expect(valid(Number.NaN)).toBe(false);
+        // a type-wide coin cell with the self-built sensor's own level
+        expect(overrideOf({preset: '', power: 'battery', slots: [{count: 1, type: 'CR2477'}], chemistry: '', rechargeable: false, outdoor: false, low: 2.2}, none)).toEqual({power: 'battery', slots: [{count: 1, type: 'CR2477'}], low: 2.2});
     });
 
     it('a power without batteries drops the slots and the chemistry', () => {
-        expect(overrideOf({preset: '', power: 'external', slots: [{count: 3, type: 'C'}], chemistry: 'nimh', rechargeable: true, outdoor: false}, none)).toEqual({power: 'external'});
-        expect(overrideOf({preset: '', power: 'mains', slots: [{count: 1, type: 'AA'}], chemistry: '', rechargeable: false, outdoor: false}, wrc2)).toEqual({power: 'mains'});
-        expect(profileFormValid({preset: '', power: 'mains', slots: [{count: 0, type: 'X'}], chemistry: '', rechargeable: false, outdoor: false}, ['AA'])).toBe(true);
+        expect(overrideOf({preset: '', power: 'external', slots: [{count: 3, type: 'C'}], chemistry: 'nimh', rechargeable: true, outdoor: false, low: null}, none)).toEqual({power: 'external'});
+        expect(overrideOf({preset: '', power: 'mains', slots: [{count: 1, type: 'AA'}], chemistry: '', rechargeable: false, outdoor: false, low: null}, wrc2)).toEqual({power: 'mains'});
+        expect(profileFormValid({preset: '', power: 'mains', slots: [{count: 0, type: 'X'}], chemistry: '', rechargeable: false, outdoor: false, low: null}, ['AA'])).toBe(true);
     });
 
     it('refuses what the API refuses: a count outside 1-12, an unknown type', () => {
-        const f = (count: number, type: string) => profileFormValid({preset: '', power: 'battery', slots: [{count, type}], chemistry: '', rechargeable: false, outdoor: false}, ['AA', 'AAA']);
+        const f = (count: number, type: string) => profileFormValid({preset: '', power: 'battery', slots: [{count, type}], chemistry: '', rechargeable: false, outdoor: false, low: null}, ['AA', 'AAA']);
         expect(f(2, 'AA')).toBe(true);
         expect(f(0, 'AA')).toBe(false);
         expect(f(13, 'AA')).toBe(false);
@@ -311,7 +327,7 @@ describe('the battery editor', () => {
         });
 
         it('a stored preset fills the form with its slots', () => {
-            expect(profileForm(wrc2, {preset: id}, undefined, presets)).toEqual({preset: id, power: 'battery', slots: [{count: 2, type: 'AA'}], chemistry: '', rechargeable: false, outdoor: false});
+            expect(profileForm(wrc2, {preset: id}, undefined, presets)).toEqual({preset: id, power: 'battery', slots: [{count: 2, type: 'AA'}], chemistry: '', rechargeable: false, outdoor: false, low: null});
             // the definition missing (an older table): the layer below's values
             expect(profileForm(wrc2, {preset: id}).slots).toEqual([{count: 2, type: 'AAA'}]);
         });

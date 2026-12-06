@@ -14,7 +14,9 @@ import (
 // maintenance channel (<address>:0), a BidCos device that has one (HM-CC-RT-DN, HM-TC-IT-WM-W-EU,
 // HM-Sec-SFA-SM) in the MASTER paramset of the device (<address>). It is the level at which the
 // device reports a low battery itself, and the user may have changed it in the WebUI: it wins over
-// the table's default for the low level, the forecast and the shopping list (batteries.Seen).
+// the table's default and over the level the addon computes from the user's own batteries, for the
+// low level, the forecast and the shopping list (batteries.Seen). Self-built BidCos devices
+// (HB-...) that have the parameter keep it in the device's MASTER paramset as well.
 //
 // Both interface processes answer MASTER from their own cache, so the read costs nothing on air.
 // It is read for every battery device with a voltage once it is learned, again every LimitRefresh
@@ -157,6 +159,9 @@ func (r *Recorder) setLimit(ctx context.Context, d *device, v float64) bool {
 	tableLow := d.profile.Low
 	if d.profile.LowSource == "device" && d.profile.LowTable > 0 {
 		tableLow = d.profile.LowTable
+	}
+	if d.profile.LowSource == "device" && d.profile.LowOverride > 0 {
+		tableLow = d.profile.LowOverride
 	}
 	r.profileLocked(ctx, d, false)
 	switch {

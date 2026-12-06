@@ -5,14 +5,16 @@
     // the override the API keeps (devices/{iface}/{address}/override, models/{model}/override),
     // only what differs from the layer below, so a model the table lacks (a self-built device) is
     // made known the same way. A preset of the table (eQ-3's table stand: 2x AA instead of the
-    // device's own cells) is one click, written as the preset's id, for the rows that offer it.
+    // device's own cells) is one click, written as the preset's id, for the rows that offer it. An
+    // own low level (empty: automatic) wins over the device's LOW_BAT_LIMIT and the batteries' level:
+    // a self-built device whose firmware has a limit of its own the interface does not tell.
     import {untrack} from 'svelte';
     import {Dialog} from 'occulite-ui';
     import {i18n, t} from 'occulite-ui/i18n';
 
     import DevicePicture from './DevicePicture.svelte';
     import {del, get, put} from './api.js';
-    import {activePreset, applyPreset, baselineOf, chemistryLabel, EDITOR_POWERS, overrideOf, powerTakesBatteries, presetText, profileForm, profileFormValid, type Baseline, type DeviceView, type ModelInfo, type OverrideBody, type ProfileForm} from './model.js';
+    import {activePreset, applyPreset, baselineOf, chemistryLabel, EDITOR_POWERS, OWN_LOW_MAX, OWN_LOW_MIN, ownLowValid, overrideOf, powerTakesBatteries, presetText, profileForm, profileFormValid, type Baseline, type DeviceView, type ModelInfo, type OverrideBody, type ProfileForm} from './model.js';
 
     export type Scope = 'device' | 'model';
 
@@ -33,7 +35,7 @@
     } = $props();
 
     let scope = $state<Scope>('device');
-    let form = $state<ProfileForm>({preset: '', power: 'unknown', slots: [], chemistry: '', rechargeable: false, outdoor: false});
+    let form = $state<ProfileForm>({preset: '', power: 'unknown', slots: [], chemistry: '', rechargeable: false, outdoor: false, low: null});
     let types = $state<string[]>([]);
     let chemistries = $state<string[]>([]);
     let busy = $state(false);
@@ -176,6 +178,11 @@
             </select>
             <label for="bat-ed-rech">{t('change.rechargeable')}</label>
             <span><input id="bat-ed-rech" type="checkbox" data-testid="editor-rechargeable" bind:checked={form.rechargeable} disabled={busy} /> <span class="bat-muted">{t('editor.rechargeable.hint')}</span></span>
+            <label for="bat-ed-low">{t('editor.low')}</label>
+            <span
+                ><input id="bat-ed-low" class="hmm-input bat-low-input" type="number" min={OWN_LOW_MIN} max={OWN_LOW_MAX} step="0.01" data-testid="editor-low" aria-invalid={!ownLowValid(form.low)} bind:value={form.low} disabled={busy} />
+                V <span class="bat-muted">{t('editor.low.hint')}</span></span
+            >
         </div>
     {/if}
     <div class="bat-form">

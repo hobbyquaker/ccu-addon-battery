@@ -29,9 +29,16 @@ The **low level** (the device page's *leer*, the forecast's trend target, the sh
 
 | Source (`profile.low_source`) | Level |
 | --- | --- |
-| `override` | the user's own slots or chemistry (per device or per model): `count × per-cell` of them |
+| `user` | the user's own low level (*Leer-Schwelle* under *Batterien bearbeiten…*, per device or per model) |
 | `device` | the `LOW_BAT_LIMIT` set on the device (the WebUI's *Low-Bat.-Schwelle*) |
+| `override` | the user's own slots or chemistry (per device or per model): `count × per-cell` of them |
 | `table` | the model's `LOW_BAT_LIMIT` default from the battery table, else `count × per-cell` |
+
+The device's own setting wins over the level of the user's own batteries: those name the cells,
+not the level at which the device reports them low (`profile.low_override` then carries the
+cells' level beside it). A self-built device whose firmware has a limit of its own that the
+interface does not tell (no `LOW_BAT_LIMIT` in its description, such as the HB-Sec-RHS-3) gets
+that limit as an own low level.
 
 The device's own value is read from its `MASTER` paramset - `<address>:0` on Homematic IP, the
 device itself (`<address>`) on BidCos (HM-CC-RT-DN, HM-TC-IT-WM-W-EU, HM-Sec-SFA-SM) - with
@@ -41,8 +48,7 @@ read for every battery device with a voltage when it is learned, once a day, and
 limit reaches it). Only a value that changed is written to the database (a meta row), so a
 restart knows it before the first read. A read that fails - the process does not answer, rfd has
 not cached the device's `MASTER` - keeps the value known; a device without the parameter, or with
-0 V set, takes the table's. An override that only names the power, the outdoor flag or the table
-stand (whose 2× AA keep the device's 3 V) keeps the device's value.
+0 V set, takes the table's (or the level of the user's own batteries).
 
 ## Candidates
 

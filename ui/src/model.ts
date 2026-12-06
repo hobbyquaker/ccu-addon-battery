@@ -56,10 +56,12 @@ export interface Profile {
     table_power?: string;
     /** The preset the slots come from (the table stand), absent otherwise. */
     preset?: string;
-    /** Where `low` comes from: set on the device (its LOW_BAT_LIMIT), the battery table, or the user's own slots or chemistry. */
-    low_source?: 'device' | 'table' | 'override';
+    /** Where `low` comes from: the user's own level, set on the device (its LOW_BAT_LIMIT), the user's own slots or chemistry, or the battery table. */
+    low_source?: 'user' | 'device' | 'table' | 'override';
     /** The battery table's low level, when the device's own setting differs from it. */
     low_table?: number;
+    /** The level of the user's own slots or chemistry, when the device's own setting differs from it. */
+    low_override?: number;
 }
 
 export interface Evidence {
@@ -592,7 +594,13 @@ export interface OverrideBody {
     chemistry?: string;
     rechargeable?: boolean;
     outdoor?: boolean;
+    /** The user's own low level in volts: it wins over the device's setting and the batteries' level. */
+    low?: number;
 }
+
+/** The range an own low level may take (the API's OwnLowMin/OwnLowMax). */
+export const OWN_LOW_MIN = 0.5;
+export const OWN_LOW_MAX = 15;
 
 /** What the layer below an override says: the table row for a model, the model's profile for a device. */
 export interface Baseline {
@@ -629,6 +637,8 @@ export interface ProfileForm {
     chemistry: string;
     rechargeable: boolean;
     outdoor: boolean;
+    /** The own low level; null: automatic. */
+    low: number | null;
 }
 
 /** The powers the editor offers (the table's kinds and the power supply unit; "unknown" only shows itself). */
@@ -658,6 +668,7 @@ export function profileForm(base: Baseline, ov: OverrideBody | null | undefined,
         chemistry: ov?.chemistry ?? '',
         rechargeable: !!ov?.rechargeable,
         outdoor: ov?.outdoor ?? base.outdoor,
+        low: ov?.low ?? null,
     };
 }
 
@@ -680,6 +691,7 @@ export function overrideOf(form: ProfileForm, base: Baseline, presets: Presets =
         if (!preset && form.slots.length > 0 && !slotsEqual(form.slots, base.slots)) o.slots = form.slots.map((s) => (s.chemistry ? {count: s.count, type: s.type, chemistry: s.chemistry} : {count: s.count, type: s.type}));
         if (form.chemistry) o.chemistry = form.chemistry;
         if (form.rechargeable) o.rechargeable = true;
+        if (typeof form.low === 'number' && form.low > 0 && ownLowValid(form.low)) o.low = Math.round(form.low * 100) / 100;
     }
     if (form.outdoor !== base.outdoor) o.outdoor = form.outdoor;
     return Object.keys(o).length ? o : null;
@@ -698,10 +710,16 @@ export function applyPreset(form: ProfileForm, id: string, presets: Presets): Pr
     return {...form, preset: id, power: p.power, slots: p.slots.map((s) => ({...s}))};
 }
 
-/** The fields the API would refuse: a count outside 1-12, a type the table does not know. */
+/** An own low level the API takes: none (null, an emptied field) or OWN_LOW_MIN-OWN_LOW_MAX volts. */
+export function ownLowValid(v: number | null | undefined | string): boolean {
+    if (v === null || v === undefined || v === '') return true;
+    return typeof v === 'number' && Number.isFinite(v) && v >= OWN_LOW_MIN && v <= OWN_LOW_MAX;
+}
+
+/** The fields the API would refuse: a count outside 1-12, a type the table does not know, an own low level out of range. */
 export function profileFormValid(form: ProfileForm, types: string[]): boolean {
     if (!powerTakesBatteries(form.power)) return true;
-    return form.slots.every((s) => Number.isInteger(s.count) && s.count >= 1 && s.count <= 12 && types.includes(s.type));
+    return ownLowValid(form.low) && form.slots.every((s) => Number.isInteger(s.count) && s.count >= 1 && s.count <= 12 && types.includes(s.type));
 }
 
 /** Whether the power takes batteries at all (the slots are asked for). */

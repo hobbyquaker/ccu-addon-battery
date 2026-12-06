@@ -160,7 +160,16 @@ type Override struct {
 	Chemistry    string `json:"chemistry,omitempty"`
 	Rechargeable *bool  `json:"rechargeable,omitempty"`
 	Outdoor      *bool  `json:"outdoor,omitempty"`
+	// Low is the user's own low level in volts (0: none): it wins over every other source - a
+	// self-built device whose firmware has a limit of its own the interface does not tell.
+	Low float64 `json:"low,omitempty"`
 }
+
+// The range an own low level may take: a single cell down to a 12 V lead pack.
+const (
+	OwnLowMin = 0.5
+	OwnLowMax = 15.0
+)
 
 // Powers a profile may name. The table's six, plus external (the device reports an external
 // supply) and unknown (no row).
@@ -178,6 +187,9 @@ func (t *Table) Validate(o Override) error {
 		if o.Power != "" || len(o.Slots) > 0 {
 			return fmt.Errorf("preset %q brings its own power and slots", o.Preset)
 		}
+	}
+	if o.Low != 0 && (math.IsNaN(o.Low) || o.Low < OwnLowMin || o.Low > OwnLowMax) {
+		return fmt.Errorf("low %v is not %v-%v V", o.Low, OwnLowMin, OwnLowMax)
 	}
 	if o.Chemistry != "" {
 		if _, ok := t.Chemistries[o.Chemistry]; !ok {
@@ -233,14 +245,18 @@ type Profile struct {
 	TablePower string `json:"table_power,omitempty"`
 	// Preset is the preset the slots come from ("" when none, or a layer above set its own slots).
 	Preset string `json:"preset,omitempty"`
-	// LowSource says where Low comes from ("" without a Low): device - the LOW_BAT_LIMIT set on
-	// the device itself (Seen.LowBatLimit) -, table - the table's LOW_BAT_LIMIT default of the
-	// model, or count x per-cell of the slots' chemistry -, or override - the user's own slots or
-	// chemistry in the addon, whose levels are count x per-cell.
+	// LowSource says where Low comes from ("" without a Low): user - the user's own low level
+	// (Override.Low) -, device - the LOW_BAT_LIMIT set on
+	// the device itself (Seen.LowBatLimit) -, override - the user's own slots or chemistry in the
+	// addon, whose levels are count x per-cell -, or table - the table's LOW_BAT_LIMIT default of
+	// the model, or count x per-cell of the slots' chemistry.
 	LowSource string `json:"low_source,omitempty"`
 	// LowTable is what the table would give for Low, when the device's own setting differs from
 	// it (LowSource device; 0 otherwise).
 	LowTable float64 `json:"low_table,omitempty"`
+	// LowOverride is what the user's own slots or chemistry would give for Low, when the device's
+	// own setting differs from it (LowSource device; 0 otherwise).
+	LowOverride float64 `json:"low_override,omitempty"`
 }
 
 // Detects says whether the detector runs for the device at all: not for mains, bus, host or
@@ -272,8 +288,8 @@ type Seen struct {
 	OnSupply bool
 	// LowBatLimit is the LOW_BAT_LIMIT set on the device (its MASTER paramset, read by the
 	// recorder; 0: not known, or the device has none). It is the level at which the device
-	// itself reports a low battery, so it wins over the table's default - but not over the
-	// user's own slots or chemistry in the addon.
+	// itself reports a low battery, so it wins over the table's default and over the level the
+	// user's own slots or chemistry in the addon compute: those name the batteries, not a level.
 	LowBatLimit float64
 }
 
@@ -324,9 +340,13 @@ func (t *Table) ResolveSeen(model string, modelOv, devOv *Override, seen Seen) P
 	// of another voltage) - the device's limits were for its own cells, so they no longer apply
 	levels := false
 	lifeFactor := 1.0
+	ownLow := 0.0 // the user's own low level: the device's override over the model's
 	for _, o := range []*Override{modelOv, devOv} {
 		if o == nil {
 			continue
+		}
+		if o.Low > 0 {
+			ownLow, changed = round2(o.Low), true
 		}
 		if pr, ok := t.Presets[o.Preset]; ok {
 			p.Power, p.Slots, p.Preset, changed = pr.Power, append([]Slot{}, pr.Slots...), o.Preset, true
@@ -406,26 +426,35 @@ func (t *Table) ResolveSeen(model string, modelOv, devOv *Override, seen Seen) P
 		if fresh > 0 {
 			p.Fresh = fresh
 		}
-		// the low level: the user's own slots or chemistry (count x per-cell) > the LOW_BAT_LIMIT
-		// set on the device > the table's default for the model > count x per-cell
-		switch {
-		case levels:
+		// the low level: the LOW_BAT_LIMIT set on the device > the user's own slots or chemistry
+		// (count x per-cell) > the table's default for the model > count x per-cell. The device's
+		// setting is where the device itself reports a low battery; an override names the
+		// batteries, and the level computed from them must not hide that setting.
+		if levels {
 			p.LowSource = "override"
-		default:
+		} else {
 			p.LowSource = "table"
 			if lowLimit > 0 {
 				p.Low = lowLimit
 			}
-			if seen.LowBatLimit > 0 {
-				if math.Abs(seen.LowBatLimit-p.Low) > 1e-9 {
+		}
+		if seen.LowBatLimit > 0 {
+			if math.Abs(seen.LowBatLimit-p.Low) > 1e-9 {
+				if levels {
+					p.LowOverride = p.Low
+				} else {
 					p.LowTable = p.Low
 				}
-				p.Low, p.LowSource = round2(seen.LowBatLimit), "device"
 			}
+			p.Low, p.LowSource = round2(seen.LowBatLimit), "device"
 		}
 		if p.Outdoor {
 			p.Step = round2(p.Step + 0.1)
 		}
+	}
+	if ownLow > 0 {
+		// the user's own low level wins over everything; the device's setting is not shown beside it
+		p.Low, p.LowSource, p.LowTable, p.LowOverride = ownLow, "user", 0, 0
 	}
 	return p
 }

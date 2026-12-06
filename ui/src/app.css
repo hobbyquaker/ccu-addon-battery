@@ -755,7 +755,8 @@ button.bat-link.bat-truncate {
     margin: 4px 0;
 }
 
-.bat-count-input {
+.bat-count-input,
+.bat-low-input {
     width: 4.5em;
     font: inherit;
     padding: 4px 6px;
@@ -857,4 +858,12 @@ button.bat-link.bat-truncate {
     max-width: 100%;
     overflow-x: auto;
     scrollbar-width: thin;
+}
+
+.bat-low-input {
+    width: 5.5em;
+}
+
+.bat-low-input[aria-invalid='true'] {
+    border-color: var(--hmm-danger, #d33);
 }

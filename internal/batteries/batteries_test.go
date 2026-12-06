@@ -69,13 +69,23 @@ func TestResolve(t *testing.T) {
 
 func TestValidate(t *testing.T) {
 	tb := Shipped()
-	for _, o := range []Override{{Power: "solar"}, {Chemistry: "unobtainium"}, {Slots: []Slot{{Count: 0, Type: "AA"}}}, {Slots: []Slot{{Count: 1, Type: "AAAA"}}}, {Slots: []Slot{{Count: 1, Type: "AA", Chemistry: "x"}}}} {
+	for _, o := range []Override{{Power: "solar"}, {Chemistry: "unobtainium"}, {Slots: []Slot{{Count: 0, Type: "AA"}}}, {Slots: []Slot{{Count: 1, Type: "AAAA"}}}, {Slots: []Slot{{Count: 1, Type: "AA", Chemistry: "x"}}}, {Low: 0.4}, {Low: 15.5}, {Low: -1}} {
 		if tb.Validate(o) == nil {
 			t.Errorf("%+v accepted", o)
 		}
 	}
 	if err := tb.Validate(Override{Power: "battery", Slots: []Slot{{Count: 2, Type: "AA", Chemistry: "lithium-aa"}}}); err != nil {
 		t.Fatal(err)
+	}
+	if err := tb.Validate(Override{Low: 2.2}); err != nil {
+		t.Fatal(err)
+	}
+	// the CR2477, the CR2450's thicker sibling, is a coin cell of its own
+	if err := tb.Validate(Override{Slots: []Slot{{Count: 1, Type: "CR2477"}}}); err != nil {
+		t.Fatal(err)
+	}
+	if p := tb.Resolve("HB-NEW", &Override{Power: "battery", Slots: []Slot{{Count: 1, Type: "CR2477"}}}, nil, 0); p.Fresh != 2.95 || p.Low != 2.4 {
+		t.Errorf("CR2477: %+v", p)
 	}
 	if _, err := Parse([]byte(`{"models":{}}`)); err == nil {
 		t.Fatal("an empty table parsed")
@@ -335,12 +345,14 @@ func TestTableStandPreset(t *testing.T) {
 	}
 }
 
-// The low level: the user's own slots or chemistry > the LOW_BAT_LIMIT set on the device > the
-// table's default for the model > count x per-cell of the slots' chemistry.
+// The low level: the user's own level > the LOW_BAT_LIMIT set on the device > the level of the
+// user's own slots or chemistry > the table's default for the model > count x per-cell of the
+// slots' chemistry.
 func TestLowSource(t *testing.T) {
 	tb := Shipped()
 	tr := true
 	nimh := &Override{Chemistry: "nimh"}
+	coin := &Override{Power: "battery", Slots: []Slot{{Count: 1, Type: "CR2450"}}}
 	cases := []struct {
 		name     string
 		model    string
@@ -349,28 +361,36 @@ func TestLowSource(t *testing.T) {
 		low      float64
 		source   string
 		table    float64
+		ov       float64
 	}{
 		// the forum's case: a motion detector whose default 2.4 V was set to 2.1 V
-		{"table default", "HmIP-SMI55", nil, nil, 0, 2.4, "table", 0},
-		{"set on the device", "HmIP-SMI55", nil, nil, 2.1, 2.1, "device", 2.4},
-		{"set on the device, same as the table", "HmIP-SMI55", nil, nil, 2.4, 2.4, "device", 0},
-		{"rounded to 10 mV", "HmIP-SMI55", nil, nil, 2.1000001, 2.1, "device", 2.4},
-		{"own chemistry wins over the device", "HmIP-SMI55", nil, nimh, 2.1, 2.2, "override", 0},
-		{"own slots win over the device", "HmIP-SMI55", nil, &Override{Slots: []Slot{{Count: 3, Type: "AAA"}}}, 2.1, 3.3, "override", 0},
-		{"own slots for every device of the model", "HmIP-SMI55", &Override{Slots: []Slot{{Count: 3, Type: "AAA"}}}, nil, 2.1, 3.3, "override", 0},
-		{"rechargeable", "HmIP-SMI55", nil, &Override{Rechargeable: &tr}, 2.1, 2.2, "override", 0},
-		{"outdoor only keeps the device's level", "HmIP-SMI55", nil, &Override{Outdoor: &tr}, 2.1, 2.1, "device", 2.4},
-		{"outdoor only keeps the table's level", "HmIP-SMI55", nil, &Override{Outdoor: &tr}, 0, 2.4, "table", 0},
-		{"the table stand keeps the device's level", "HmIP-SMI55", nil, &Override{Preset: "eq3-table-stand"}, 2.1, 2.1, "device", 2.4},
-		{"a row without a default: count x per-cell", "HmIP-SMI55-2", nil, nil, 0, 2.2, "table", 0},
-		{"a row without a default, set on the device", "HmIP-SMI55-2", nil, nil, 2.0, 2.0, "device", 2.2},
-		{"a BidCos thermostat", "HM-CC-RT-DN", nil, nil, 2.3, 2.3, "device", 2.1},
-		{"mains: no level", "HmIP-BSM", nil, nil, 2.1, 0, "", 0},
+		{"table default", "HmIP-SMI55", nil, nil, 0, 2.4, "table", 0, 0},
+		{"set on the device", "HmIP-SMI55", nil, nil, 2.1, 2.1, "device", 2.4, 0},
+		{"set on the device, same as the table", "HmIP-SMI55", nil, nil, 2.4, 2.4, "device", 0, 0},
+		{"rounded to 10 mV", "HmIP-SMI55", nil, nil, 2.1000001, 2.1, "device", 2.4, 0},
+		{"own chemistry without a device limit", "HmIP-SMI55", nil, nimh, 0, 2.2, "override", 0, 0},
+		{"the device wins over own chemistry", "HmIP-SMI55", nil, nimh, 2.1, 2.1, "device", 0, 2.2},
+		{"the device wins over own slots", "HmIP-SMI55", nil, &Override{Slots: []Slot{{Count: 3, Type: "AAA"}}}, 2.1, 2.1, "device", 0, 3.3},
+		{"own slots without a device limit", "HmIP-SMI55", &Override{Slots: []Slot{{Count: 3, Type: "AAA"}}}, nil, 0, 3.3, "override", 0, 0},
+		{"rechargeable, the device's limit the same", "HmIP-SMI55", nil, &Override{Rechargeable: &tr}, 2.2, 2.2, "device", 0, 0},
+		// the forum's second case: a self-built sensor given its coin cell for the whole type
+		{"a type-wide coin cell, a limit on the device", "HB-Sec-RHS-3", coin, nil, 2.2, 2.2, "device", 0, 2.4},
+		{"a type-wide coin cell, no limit to read", "HB-Sec-RHS-3", coin, nil, 0, 2.4, "override", 0, 0},
+		{"an own level for the type", "HB-Sec-RHS-3", &Override{Power: "battery", Slots: []Slot{{Count: 1, Type: "CR2450"}}, Low: 2.2}, nil, 0, 2.2, "user", 0, 0},
+		{"an own level wins over the device", "HmIP-SMI55", nil, &Override{Low: 2.25}, 2.1, 2.25, "user", 0, 0},
+		{"the device's own level wins over the model's", "HmIP-SMI55", &Override{Low: 2.3}, &Override{Low: 2.0}, 0, 2.0, "user", 0, 0},
+		{"outdoor only keeps the device's level", "HmIP-SMI55", nil, &Override{Outdoor: &tr}, 2.1, 2.1, "device", 2.4, 0},
+		{"outdoor only keeps the table's level", "HmIP-SMI55", nil, &Override{Outdoor: &tr}, 0, 2.4, "table", 0, 0},
+		{"the table stand keeps the device's level", "HmIP-SMI55", nil, &Override{Preset: "eq3-table-stand"}, 2.1, 2.1, "device", 2.4, 0},
+		{"a row without a default: count x per-cell", "HmIP-SMI55-2", nil, nil, 0, 2.2, "table", 0, 0},
+		{"a row without a default, set on the device", "HmIP-SMI55-2", nil, nil, 2.0, 2.0, "device", 2.2, 0},
+		{"a BidCos thermostat", "HM-CC-RT-DN", nil, nil, 2.3, 2.3, "device", 2.1, 0},
+		{"mains: no level", "HmIP-BSM", nil, nil, 2.1, 0, "", 0, 0},
 	}
 	for _, c := range cases {
 		p := tb.ResolveSeen(c.model, c.mOv, c.dOv, Seen{LowBatLimit: c.limit})
-		if p.Low != c.low || p.LowSource != c.source || p.LowTable != c.table {
-			t.Errorf("%s: low %v (%q, table %v), want %v (%q, table %v)", c.name, p.Low, p.LowSource, p.LowTable, c.low, c.source, c.table)
+		if p.Low != c.low || p.LowSource != c.source || p.LowTable != c.table || p.LowOverride != c.ov {
+			t.Errorf("%s: low %v (%q, table %v, override %v), want %v (%q, table %v, override %v)", c.name, p.Low, p.LowSource, p.LowTable, p.LowOverride, c.low, c.source, c.table, c.ov)
 		}
 	}
 	// a model the table lacks: the guess's level, or the device's

@@ -255,7 +255,7 @@
                 <dd data-testid="levels"
                     ><span class="bat-mono">{formatVoltage(device.profile.fresh, lang)} / {formatVoltage(device.profile.low, lang)}</span
                     >{#if device.profile.low_source}{' '}<span class="bat-muted" data-testid="low-origin" data-source={device.profile.low_source} title={t('low.origin.' + device.profile.low_source + '.title')}
-                            >({t('low.origin.' + device.profile.low_source)}{#if device.profile.low_source === 'device' && device.profile.low_table}, {t('low.origin.tableValue', {v: formatVoltage(device.profile.low_table, lang)})}{/if})</span
+                            >({t('low.origin.' + device.profile.low_source)}{#if device.profile.low_source === 'device' && device.profile.low_table}, {t('low.origin.tableValue', {v: formatVoltage(device.profile.low_table, lang)})}{:else if device.profile.low_source === 'device' && device.profile.low_override}, {t('low.origin.overrideValue', {v: formatVoltage(device.profile.low_override, lang)})}{/if})</span
                         >{/if}{#if device.voltage_low && device.low_bat !== true}{' '}<span class="bat-muted" data-testid="voltage-low">{t('detail.voltageLow')}</span>{/if}</dd
                 >
             {/if}

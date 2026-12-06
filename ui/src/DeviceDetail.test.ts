@@ -213,6 +213,15 @@ describe('DeviceDetail: a voltage at the low level', () => {
         expect(o.textContent).toBe('(low: your own setting)');
         cleanup();
         i18n.language = 'de';
+        // the device's setting wins over the own batteries' level, which is named beside it
+        render(DeviceDetail, {device: prof({low: 2.2, low_source: 'device', low_override: 2.4}), notices, onback: () => {}});
+        expect((await screen.findByTestId('low-origin')).textContent).toBe('(leer: am Gerät eingestellt, eigene Batterien 2,40 V)');
+        cleanup();
+        render(DeviceDetail, {device: prof({low: 2.2, low_source: 'user'}), notices, onback: () => {}});
+        o = await screen.findByTestId('low-origin');
+        expect(o.textContent).toBe('(leer: eigener Wert)');
+        expect(o.getAttribute('data-source')).toBe('user');
+        cleanup();
         // an older daemon without the field: no label
         render(DeviceDetail, {device: prof({}), notices, onback: () => {}});
         await screen.findByTestId('levels');
