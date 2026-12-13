@@ -800,6 +800,51 @@ func TestVoltageLowAPI(t *testing.T) {
 	}
 }
 
+// A reading no battery gives with the device's flag set (forum, Werner: an HB-Sec-RHS-3 says
+// 0.5 V and LOWBAT while the battery is out, until its first cyclic message): no_battery in GET
+// devices, not low in the forecast, no "low" notice.
+func TestNoBatteryAPI(t *testing.T) {
+	o, _, s, _ := serverOptions(t)
+	s.Interfaces = []string{"HmIP-RF"}
+	s.Devices["HmIP-RF"] = []map[string]any{
+		{"ADDRESS": "WRC2", "TYPE": "HmIP-WRC2", "FIRMWARE": "1.2", "VERSION": 1, "CHILDREN": []string{"WRC2:0"}},
+		{"ADDRESS": "WRC2:0", "TYPE": "MAINTENANCE", "PARENT": "WRC2"},
+	}
+	s.Paramsets["HmIP-RF/HmIP-WRC2/1.2/1/MAINTENANCE/VALUES"] = map[string]any{"OPERATING_VOLTAGE": map[string]any{"TYPE": "FLOAT"}, "LOW_BAT": map[string]any{"TYPE": "BOOL"}, "UNREACH": map[string]any{"TYPE": "BOOL"}}
+	s.Values["HmIP-RF/WRC2:0/VALUES"] = map[string]any{"OPERATING_VOLTAGE": 0.5, "LOW_BAT": true, "UNREACH": false}
+	h := New(o)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go o.Recorder.Run(ctx)
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		l := o.Recorder.Devices("en")
+		if len(l) == 1 && l[0].Voltage != nil && l[0].LowBat != nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("recorder: %s", o.Recorder.State())
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	w := call(h, "GET", "/addons/battery/api/v1/devices", user, "")
+	if w.Code != 200 || !strings.Contains(w.Body.String(), `"no_battery":true`) || strings.Contains(w.Body.String(), `"voltage_low":true`) {
+		t.Fatalf("devices: %d %s", w.Code, w.Body)
+	}
+	var fl struct {
+		Devices []DeviceForecast `json:"devices"`
+	}
+	w = call(h, "GET", "/addons/battery/api/v1/forecast", user, "")
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &fl) != nil || len(fl.Devices) != 1 || fl.Devices[0].Forecast.State == "low" || fl.Devices[0].LowBat {
+		t.Fatalf("forecast: %d %s", w.Code, w.Body)
+	}
+	for _, e := range o.Events(context.Background()) {
+		if e.Kind == "low" {
+			t.Fatalf("a low notice: %+v", e)
+		}
+	}
+}
+
 // A due or soon notice is keyed by the device and its current batteries, not by the date: the
 // trend's date moved with every evaluation, and each new key rang again (the forum's thermostat,
 // "due in 48 days" nearly every hour). A new set of batteries is a new notice.

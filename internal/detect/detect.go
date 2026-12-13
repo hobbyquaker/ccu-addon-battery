@@ -3,7 +3,8 @@
 //
 // A trigger - BOOTED going true (rule A), a voltage jump over the 30-day maximum to the fresh
 // level (B), the low-battery flag clearing (C), the first report at a fresh level after days of
-// silence (D) - makes a *candidate*. Re-seating the same half-used cells sets BOOTED and lifts
+// silence (D), the voltage coming back from a reading no battery gives (F: the battery was out) -
+// makes a *candidate*. Re-seating the same half-used cells sets BOOTED and lifts
 // their voltage for a while (2.8 -> 3.1 V measured on an HmIP-WRC2), so a candidate is only
 // offered when the voltage still holds the fresh level a confirmation window later; otherwise it
 // is discarded as a boot or a recovery. A device without a voltage is offered when its
@@ -16,6 +17,8 @@ import (
 	"math"
 	"strings"
 	"time"
+
+	"github.com/hobbyquaker/ccu-addon-battery/internal/batteries"
 )
 
 // Params are the detector's windows.
@@ -74,6 +77,9 @@ func (p Params) withDefaults() Params {
 type Levels struct {
 	Fresh float64 `json:"fresh,omitempty"`
 	Step  float64 `json:"step,omitempty"`
+	// Low is the pack's low level (0: not known); a reading below half of it is no battery's
+	// (batteries.NoBattery).
+	Low float64 `json:"-"`
 }
 
 // Obs is one report of a device: the fields that came, nil for the others. Seed marks a value
@@ -141,6 +147,8 @@ type Detector struct {
 	lastVTS      int64
 	lastVLive    bool // lastV was reported, not read (Obs.Seed)
 	lowBat       *bool
+	lowBatPrev   *bool // the flag before its last change, and when it changed (a dip takes it back)
+	lowBatTS     int64
 	booted       *bool
 	unreach      *bool
 	unreachSince int64
@@ -149,6 +157,7 @@ type Detector struct {
 	lastReport   int64
 	burst        int64 // the first report after a silence, and its silence
 	burstSilence int64
+	dipAt        int64 // a reading no battery gives came (the battery was out), 0: none since the last real one
 	open         *Candidate
 	lastChange   int64
 }
@@ -217,8 +226,12 @@ func (d *Detector) Observe(o Obs) []Result {
 	if d.lastReport > 0 && o.TS-d.lastReport >= d.P.Silence.Milliseconds() {
 		d.burst, d.burstSilence = o.TS, o.TS-d.lastReport
 	}
+	// a reading no battery gives (batteries.NoBattery: 0-0.5 V of a 3 V cell, while it is out or
+	// just back in) is no level of the cells: it neither triggers, nor decides, nor becomes the
+	// voltage before a trigger or a part of the 30-day maximum; the next real one may be rule F
+	noBat := o.Voltage != nil && batteries.NoBattery(*o.Voltage, d.L.Fresh, d.L.Low)
 	var trig []string
-	if !o.Seed && d.lastReport > 0 {
+	if !o.Seed && d.lastReport > 0 && !noBat {
 		if o.Booted != nil && *o.Booted && d.booted != nil && !*d.booted {
 			trig = append(trig, "A")
 		}
@@ -229,19 +242,24 @@ func (d *Detector) Observe(o Obs) []Result {
 			} else if d.burst > 0 && o.TS-d.burst <= burstSpan && d.lastV != nil && v >= d.L.Fresh-eps && v >= *d.lastV+d.L.Step/2-eps {
 				trig = append(trig, "D")
 			}
+			if d.dipAt > 0 && (d.lastV == nil || v >= *d.lastV+d.L.Step/2-eps) {
+				// back from "no battery" above the voltage before it: other cells went in (the
+				// same cells re-seated come back at their level and trigger nothing)
+				trig = append(trig, "F")
+			}
 		}
 		if o.LowBat != nil && !*o.LowBat && d.lowBat != nil && *d.lowBat {
 			trig = append(trig, "C")
 		}
 	}
-	if d.open != nil && o.LowBat != nil && *o.LowBat && !o.Seed {
+	if d.open != nil && o.LowBat != nil && *o.LowBat && !o.Seed && d.dipAt == 0 {
 		// the flag came back: whatever lifted the voltage, it was not fresh cells
 		out = append(out, d.decide(o.TS, nil, "low-again"))
 	}
 	if len(trig) > 0 {
 		out = append(out, d.trigger(o, trig)...)
 	}
-	if d.open != nil && o.Voltage != nil && !o.Seed && d.open.Evidence.VoltageAfter == nil && o.TS >= d.open.At {
+	if d.open != nil && o.Voltage != nil && !noBat && !o.Seed && d.open.Evidence.VoltageAfter == nil && o.TS >= d.open.At {
 		// the first reading after a trigger that came without one (BOOTED before the voltage);
 		// a value that was read, not reported, may be the one from before the trigger
 		v := *o.Voltage
@@ -249,7 +267,15 @@ func (d *Detector) Observe(o Obs) []Result {
 		out = append(out, Result{Kind: Attached, Candidate: *d.open, Rule: strings.Join(d.open.Evidence.Triggers, "+")})
 	}
 	// the state
-	if o.Voltage != nil {
+	if noBat && d.dipAt == 0 {
+		d.dipAt = o.TS
+		if d.lowBatTS > 0 && o.TS >= d.lowBatTS && o.TS-d.lowBatTS <= burstSpan && d.lowBat != nil && *d.lowBat {
+			// the flag came with the dip, just before it: it is the dip's, not the cells'
+			d.lowBat = copyB(d.lowBatPrev)
+		}
+	}
+	if o.Voltage != nil && !noBat {
+		d.dipAt = 0
 		v := *o.Voltage
 		d.lastV, d.lastVTS, d.lastVLive = &v, o.TS, !o.Seed
 		d.hist = append(d.hist, point{o.TS, v})
@@ -260,8 +286,13 @@ func (d *Detector) Observe(o Obs) []Result {
 		}
 		d.hist = d.hist[i:]
 	}
-	if o.LowBat != nil {
+	if o.LowBat != nil && !(*o.LowBat && d.dipAt > 0) {
+		// a flag set while the voltage says "no battery" is the dip's, not the cells': rule C
+		// looks at the flag of the cells before it
 		b := *o.LowBat
+		if d.lowBat == nil || *d.lowBat != b {
+			d.lowBatPrev, d.lowBatTS = copyB(d.lowBat), o.TS
+		}
 		d.lowBat = &b
 	}
 	if o.Booted != nil {
@@ -282,7 +313,7 @@ func (d *Detector) Observe(o Obs) []Result {
 		d.lastReport = o.TS
 	}
 	// a reading after the window decides a voltage candidate
-	if d.open != nil && d.L.Fresh > 0 && o.Voltage != nil && o.TS >= d.open.Evidence.LastTrigger+d.P.Window.Milliseconds() {
+	if d.open != nil && d.L.Fresh > 0 && o.Voltage != nil && !noBat && o.TS >= d.open.Evidence.LastTrigger+d.P.Window.Milliseconds() {
 		v := *o.Voltage
 		out = append(out, d.decide(o.TS, &v, ""))
 	}
@@ -401,9 +432,15 @@ func (d *Detector) decide(ts int64, v *float64, reason string) Result {
 		before = ev.MaxBefore
 	}
 	held := vv >= d.L.Fresh-eps && (before == nil || vv >= *before+d.L.Step/2-eps)
+	if !held && has(ev.Triggers, "F") && ev.VoltageBefore != nil && vv >= *ev.VoltageBefore+d.L.Step-eps {
+		// the battery was out and the voltage still holds a full step above the one before: new
+		// cells, even where the device reads them below the table's fresh level (a self-built
+		// HB-Sec-RHS-3 says 2.8-2.9 V for a new CR2477, the table 2.95 V)
+		held = true
+	}
 	if !held {
 		ev.Reason = "recovered"
-		if !has(ev.Triggers, "B") && !has(ev.Triggers, "D") {
+		if !has(ev.Triggers, "B") && !has(ev.Triggers, "D") && !has(ev.Triggers, "F") {
 			ev.Reason = "boot"
 		}
 		// the readings of the recovery were no level of the cells: out of the maximum rule B
@@ -425,7 +462,7 @@ func (d *Detector) decide(ts int64, v *float64, reason string) Result {
 		conf = "high"
 	case has(ev.Triggers, "B") && ev.UnreachGapS > 0:
 		conf = "high"
-	case has(ev.Triggers, "A"), has(ev.Triggers, "B"), has(ev.Triggers, "C"):
+	case has(ev.Triggers, "A"), has(ev.Triggers, "B"), has(ev.Triggers, "C"), has(ev.Triggers, "F"):
 		conf = "medium"
 	}
 	return Result{Kind: Offered, Candidate: c, Rule: rule, Confidence: conf}

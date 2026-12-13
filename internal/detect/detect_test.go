@@ -397,3 +397,122 @@ func TestRestartThenASeedDecidesNothing(t *testing.T) {
 		t.Fatalf("a read value must not decide the candidate: %+v", d.Open())
 	}
 }
+
+// Werner's HB-Sec-RHS-3 (forum, 2026-12-13): 1x CR2477 (table: fresh 2.95 V, step 0.15 V),
+// no BOOTED. Weeks at 2.4/2.3 V; with the battery out, and just after a new one went in, it
+// reports 0-0.5 V with LOWBAT until its first cyclic status message brings 2.9 V, then 2.7-2.8 V.
+var rhs3 = Levels{Fresh: 2.95, Step: 0.15, Low: 2.2}
+
+// an HB report without BOOTED: voltage, then the low-battery flag
+func hbReport(ts int64, v float64, low bool) []step {
+	return []step{{o: Obs{TS: ts, Voltage: f(v)}}, {o: Obs{TS: ts + 4, LowBat: b(low)}}}
+}
+
+func hbDaily(ts int64, n int, v float64) []step {
+	var out []step
+	for i := 0; i < n; i++ {
+		out = append(out, hbReport(ts+int64(i)*day, v, false)...)
+	}
+	return out
+}
+
+func wernerHistory() []step {
+	return seq(hbDaily(t0-20*day, 6, 2.4), hbDaily(t0-14*day, 14, 2.3))
+}
+
+// The change through the dip is found (before it was not: 2.9 V is below the fresh level, so
+// rule B stayed silent, and a candidate of the flag clearing was discarded at 2.8 V as a boot).
+// The flag the dip came with is the dip's: rule C does not fire on its clearing.
+func TestChangeThroughNoBatteryReading(t *testing.T) {
+	for _, dip := range []float64{0, 0.5} {
+		d := New(DefaultParams(), rhs3)
+		out := t0 + 18*h
+		back := out + 3*h
+		rs := run(d, seq(wernerHistory(),
+			hbReport(out, dip, true),
+			hbReport(back, 2.9, false),
+			hbReport(back+4*h, 2.7, false),
+		))
+		if k := kinds(rs); len(k) != 1 || k[0] != Opened {
+			t.Fatalf("dip %v: %v", dip, k)
+		}
+		c := d.Open()
+		if c == nil || c.At != back || *c.Evidence.VoltageBefore != 2.3 || *c.Evidence.VoltageAfter != 2.9 || *c.Evidence.MaxBefore != 2.4 {
+			t.Fatalf("dip %v: %+v", dip, c)
+		}
+		r := last(run(d, hbReport(back+day+h, 2.8, false)))
+		if r.Kind != Offered || r.Rule != "F" || r.Confidence != "medium" || r.Candidate.At != back || *r.Candidate.Evidence.VoltageConfirmed != 2.8 {
+			t.Fatalf("dip %v: %+v", dip, r)
+		}
+	}
+}
+
+// The same cell re-seated through the dip comes back at its level: nothing opens. One that came
+// back lifted and falls back within the window is a recovery. A dip never decides an open
+// candidate, and a second dip within the window does not either.
+func TestNoBatteryReadingSameCell(t *testing.T) {
+	d := New(DefaultParams(), rhs3)
+	if rs := run(d, seq(wernerHistory(), hbReport(t0+18*h, 0.4, true), hbReport(t0+20*h, 2.3, false), hbReport(t0+day, 2.3, false))); len(rs) != 0 {
+		t.Fatalf("same cell: %v", kinds(rs))
+	}
+	d = New(DefaultParams(), rhs3)
+	rs := run(d, seq(wernerHistory(), hbReport(t0+18*h, 0.4, true), hbReport(t0+20*h, 2.45, false), hbReport(t0+2*day, 0, true), hbReport(t0+2*day+h, 2.35, false)))
+	r := last(rs)
+	if r.Kind != Discarded || r.Candidate.Evidence.Reason != "recovered" || r.Rule != "F" {
+		t.Fatalf("recovered: %v %+v", kinds(rs), r)
+	}
+}
+
+// A dip that was read, not reported (a restart replays the history as seeds), still counts:
+// the live report after it is rule F. The dip and the reading after it as seeds trigger nothing.
+func TestNoBatteryReadingRestored(t *testing.T) {
+	d := New(DefaultParams(), rhs3)
+	var s []step
+	for _, x := range seq(wernerHistory(), hbReport(t0+18*h, 0.5, true)) {
+		x.o.Seed = true
+		s = append(s, x)
+	}
+	if rs := run(d, s); len(rs) != 0 {
+		t.Fatalf("seeds: %v", kinds(rs))
+	}
+	if r := last(run(d, hbReport(t0+21*h, 2.9, false))); r.Kind != Opened || r.Rule != "F" {
+		t.Fatalf("%+v", r)
+	}
+	d = New(DefaultParams(), rhs3)
+	s = nil
+	for _, x := range seq(wernerHistory(), hbReport(t0+18*h, 0.5, true), hbReport(t0+21*h, 2.9, false)) {
+		x.o.Seed = true
+		s = append(s, x)
+	}
+	if rs := run(d, s); len(rs) != 0 || d.Open() != nil {
+		t.Fatalf("seeds: %v", kinds(rs))
+	}
+}
+
+// A device whose fresh level is not known (no voltage the detector uses) has no dips.
+func TestNoBatteryNeedsAFreshLevel(t *testing.T) {
+	d := New(DefaultParams(), Levels{})
+	if rs := run(d, seq(hbDaily(t0, 3, 2.3), hbReport(t0+3*day, 0, true), hbReport(t0+3*day+h, 2.9, false))); last(rs).Rule != "C" {
+		t.Fatalf("%v %+v", kinds(rs), last(rs))
+	}
+}
+
+// A device that was low before the battery went out: the flag clearing is rule C beside F, and
+// the flag that comes just before the dip's voltage in the same report is the dip's too.
+func TestNoBatteryAfterLow(t *testing.T) {
+	d := New(DefaultParams(), rhs3)
+	out := t0 + 18*h
+	rs := run(d, seq(wernerHistory(), hbReport(t0, 2.2, true),
+		[]step{{o: Obs{TS: out, LowBat: b(true)}}, {o: Obs{TS: out + 5, Voltage: f(0.3)}}},
+		hbReport(out+h, 2.9, false), hbReport(out+day+2*h, 2.8, false)))
+	if r := last(rs); r.Kind != Offered || r.Rule != "F+C" || *r.Candidate.Evidence.LowBatBefore != true || *r.Candidate.Evidence.VoltageBefore != 2.2 {
+		t.Fatalf("%v %+v", kinds(rs), r)
+	}
+	d = New(DefaultParams(), rhs3)
+	rs = run(d, seq(wernerHistory(),
+		[]step{{o: Obs{TS: out, LowBat: b(true)}}, {o: Obs{TS: out + 5, Voltage: f(0.3)}}},
+		hbReport(out+h, 2.9, false)))
+	if r := last(rs); r.Kind != Opened || r.Rule != "F" {
+		t.Fatalf("%v %+v", kinds(rs), r)
+	}
+}

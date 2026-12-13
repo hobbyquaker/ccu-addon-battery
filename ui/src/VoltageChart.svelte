@@ -1,7 +1,9 @@
 <script lang="ts">
     // The voltage curve of one device over its whole record, on uPlot: the live and seeded samples
     // as a line, imported ones muted, the low-battery phases as bands, the accepted changes as
-    // markers, the detector's fresh and low levels as thin lines. Colours come from the kit's
+    // markers, the detector's fresh and low levels as thin lines. A reading no battery gives (0 V
+    // while it was out at a change) is left out, with the low-battery flag it came with: it is no
+    // level of the cells, and as a spike it hid the curve. Colours come from the kit's
     // tokens, read when the chart is (re)built, so dark mode follows the theme.
     import uPlot from 'uplot';
     import 'uplot/dist/uPlot.min.css';
@@ -9,7 +11,7 @@
     import {theme} from 'occulite-ui/theme';
 
     import {timeAxisFor} from './chartTime.js';
-    import {formatVoltage, type Change} from './model.js';
+    import {formatVoltage, isNoBattery, type Change} from './model.js';
 
     export interface SamplePoint {
         ts: number;
@@ -44,7 +46,8 @@
         if (!el) return;
         plot?.destroy();
         plot = undefined;
-        const voltages = samples.filter((s) => s.voltage !== null);
+        const real = samples.filter((s) => !isNoBattery(s.voltage, fresh, low));
+        const voltages = real.filter((s) => s.voltage !== null);
         if (voltages.length === 0) return;
         const xs = voltages.map((s) => s.ts / 1000);
         const live: (number | null)[] = voltages.map((s) => (s.source === 'import' ? null : s.voltage));
@@ -63,14 +66,14 @@
         const marks = changes.filter((c) => c.status === 'accepted').map((c) => c.at / 1000);
         const lowPhases: [number, number][] = [];
         let start: number | null = null;
-        for (const s of samples) {
+        for (const s of real) {
             if (s.low_bat === true && start === null) start = s.ts / 1000;
             if (s.low_bat === false && start !== null) {
                 lowPhases.push([start, s.ts / 1000]);
                 start = null;
             }
         }
-        const last = samples[samples.length - 1];
+        const last = real[real.length - 1];
         if (start !== null && last) lowPhases.push([start, last.ts / 1000]);
 
         const opts: uPlot.Options = {
@@ -182,7 +185,7 @@
         return () => ro.disconnect();
     });
 
-    const hasVoltage = $derived(samples.some((s) => s.voltage !== null));
+    const hasVoltage = $derived(samples.some((s) => s.voltage !== null && !isNoBattery(s.voltage, fresh, low)));
 </script>
 
 <div class="bat-chart" bind:this={el} data-testid="voltage-chart">

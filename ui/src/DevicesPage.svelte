@@ -223,7 +223,7 @@
                 {:else if column.key === 'batteries'}
                     <span class={row.profile?.source === 'none' ? 'bat-muted' : ''} title={row.profile ? t('profile.' + row.profile.source) : ''}>{column.value?.(row)}</span>
                 {:else if column.key === 'voltage'}
-                    <span class="bat-mono" title={row.voltage_dp ?? t('No voltage')}>{formatVoltage(row.voltage, lang)}</span>
+                    <span class="bat-mono" title={row.no_battery ? t('detail.noBattery.title') : (row.voltage_dp ?? t('No voltage'))}>{formatVoltage(row.voltage, lang)}</span>
                 {:else if column.key === 'life'}
                     <span class="bat-life bat-truncate" class:short={row.life?.hint === 'short'} title={lifeTitle(row)}>{lifeText(row.life, lang) || '–'}</span>
                 {:else if column.key === 'due'}

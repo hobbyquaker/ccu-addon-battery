@@ -219,6 +219,7 @@ func TestVoltageLow(t *testing.T) {
 		{f(0.9), "battery", aa, true},
 		{f(1.2), "battery", aa, false},
 		{nil, "battery", aa, false},
+		{f(0.5), "battery", aa, false},  // no battery gives that: it is out (Profile.NoBattery)
 		{f(1.1), "external", aa, false}, // on a supply: its voltage says nothing of cells
 		{f(1.1), "mains", aa, false},
 		{f(1.1), "unknown", batteries.Profile{}, false}, // no levels

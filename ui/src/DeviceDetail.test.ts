@@ -182,6 +182,14 @@ describe('DeviceDetail: a voltage at the low level', () => {
         expect(container.querySelector('.bat-pill.low')?.textContent).toBe('Batterie leer');
     });
 
+    it('says no battery was measured while the battery is out, not low', async () => {
+        serve(null, {in_table: false});
+        const {container} = render(DeviceDetail, {device: moist({voltage: 0.4, low_bat: true, no_battery: true}), notices, onback: () => {}});
+        expect((await screen.findByTestId('no-battery')).textContent).toBe('(keine Batterie gemessen)');
+        expect(container.querySelector('.bat-pill.unknown')?.textContent).toBe('Unbekannt');
+        expect(screen.queryByTestId('voltage-low')).toBeNull();
+    });
+
     it('says nothing more when the device reports it too, or the voltage is above the level', async () => {
         serve(null, {in_table: false});
         const a = render(DeviceDetail, {device: moist({voltage_low: true, low_bat: true}), notices, onback: () => {}});

@@ -401,3 +401,23 @@ func TestLowSource(t *testing.T) {
 		t.Errorf("guess with a limit: %+v", p)
 	}
 }
+
+func TestNoBattery(t *testing.T) {
+	for _, c := range []struct {
+		v, fresh, low float64
+		want          bool
+	}{
+		{0, 2.95, 2.2, true}, {0.5, 2.95, 2.2, true}, {1.09, 2.95, 2.2, true}, {1.1, 2.95, 2.2, false}, {2.3, 2.95, 2.2, false},
+		{1.4, 2.95, 0, true}, {1.48, 2.95, 0, false}, // no low level: half the fresh one
+		{0.5, 1.48, 1.1, true}, {0.9, 1.48, 1.1, false}, // 1x AA: 0.9 V is an empty cell, not none
+		{2.1, 4.44, 2.2, false}, {1.0, 4.44, 2.2, true}, // HmIP-ASIR: 3x AA, a two-cell limit
+		{0, 0, 2.2, false}, // no fresh level known
+	} {
+		if got := NoBattery(c.v, c.fresh, c.low); got != c.want {
+			t.Errorf("NoBattery(%v, %v, %v) = %v", c.v, c.fresh, c.low, got)
+		}
+		if got := (Profile{Fresh: c.fresh, Low: c.low}).NoBattery(c.v); got != c.want {
+			t.Errorf("Profile.NoBattery(%v, %v, %v) = %v", c.v, c.fresh, c.low, got)
+		}
+	}
+}

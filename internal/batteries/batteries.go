@@ -274,6 +274,31 @@ func (p Profile) Detects() bool {
 	return true
 }
 
+// NoBatteryShare is the share of a pack's low level below which a reading is no battery's: a
+// device stops working not far below its low level, so a reading under half of it is what it says
+// while the battery is out or just back in - a self-built HB-Sec-RHS-3 reports 0-0.5 V with its
+// low-battery flag until its first cyclic status message brings the new cell's voltage. The low
+// level, not the fresh one: a model whose limit is far below its cells' (the HmIP-ASIR: 3x AA,
+// 2.2 V) still reports its empty batteries as such.
+const NoBatteryShare = 0.5
+
+// NoBattery says whether v is a reading no battery of a pack with the levels gives: below half
+// the low level (the fresh level when that is lower, or the low level is not known); false
+// without a fresh level.
+func NoBattery(v, fresh, low float64) bool {
+	if fresh <= 0 {
+		return false
+	}
+	base := fresh
+	if low > 0 && low < base {
+		base = low
+	}
+	return v < base*NoBatteryShare
+}
+
+// NoBattery says whether v is a reading no battery of the profile gives (NoBattery).
+func (p Profile) NoBattery(v float64) bool { return NoBattery(v, p.Fresh, p.Low) }
+
 // Seen is what the addon saw of a device itself, for a model the table lacks.
 type Seen struct {
 	// MaxV is the highest voltage seen (0: none).

@@ -268,6 +268,11 @@ export const MESSAGES: Catalogue = {
         de: 'Die Leer-Schwelle folgt den eigenen Batterien oder der eigenen Zellchemie, die für dieses Gerät oder Modell eingestellt sind. Ein am Gerät eingestellter Wert hätte Vorrang.',
         en: 'The low level follows the batteries or the cell chemistry set for this device or model. A value set on the device would take precedence.',
     },
+    'detail.noBattery': {de: '(keine Batterie gemessen)', en: '(no battery measured)'},
+    'detail.noBattery.title': {
+        de: 'Ein Wert, den keine Batterie liefert: die Batterie ist heraus oder eben erst eingesetzt und noch nicht gemessen. Er zählt nicht als leere Batterie und nicht für die Vorhersage.',
+        en: 'A value no battery gives: the battery is out, or just put in and not measured yet. It counts neither as a low battery nor for the forecast.',
+    },
     'detail.voltageLow': {de: 'Leer-Schwelle erreicht (das Gerät selbst meldet keine leere Batterie)', en: 'low level reached (the device itself reports no low battery)'},
     'detail.curve': {de: 'Spannungsverlauf', en: 'Voltage over time'},
     'detail.noVoltageModel': {
@@ -531,6 +536,7 @@ export const MESSAGES: Catalogue = {
     'rule.B': {de: 'Spannungssprung', en: 'a voltage jump'},
     'rule.C': {de: 'Batterie-leer-Meldung erloschen', en: 'the low-battery flag cleared'},
     'rule.D': {de: 'frische Spannung nach langer Pause', en: 'a fresh voltage after a long silence'},
+    'rule.F': {de: 'Spannung zurück nach einem Wert ohne Batterie', en: 'the voltage back after a value without a battery'},
     'changes.title': {de: 'Gebuchte Batteriewechsel', en: 'Recorded battery changes'},
     'changes.empty': {de: 'Noch keine Batteriewechsel gebucht.', en: 'No battery changes recorded yet.'},
     '{count} changes': {

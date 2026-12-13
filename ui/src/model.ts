@@ -18,6 +18,8 @@ export interface DeviceView {
     low_bat_since?: number;
     /** The voltage is at or below the profile's low level: the addon's own low-battery finding, beside the device's flag. */
     voltage_low?: boolean;
+    /** The voltage is one no battery gives (under half the low level): the battery is out, or just back in and not measured yet. */
+    no_battery?: boolean;
     unreach: boolean | null;
     unreach_since?: number;
     last_report?: number;
@@ -421,13 +423,25 @@ export function batteryName(b: {vendor?: string; product?: string; type?: string
 
 
 /** The one word the status pill says, worst first: unreachable, low (the device's flag, or a voltage at or below its low level), externally powered, ok. */
-export function statusOf(d: Pick<DeviceView, 'low_bat' | 'unreach' | 'voltage_status' | 'power' | 'voltage'> & {ignored?: boolean; voltage_low?: boolean}): Status {
+export function statusOf(d: Pick<DeviceView, 'low_bat' | 'unreach' | 'voltage_status' | 'power' | 'voltage'> & {ignored?: boolean; voltage_low?: boolean; no_battery?: boolean}): Status {
     if (d.ignored === true) return 'ignored';
     if (d.unreach === true) return 'unreach';
+    // the battery is out (or not measured yet): its flag and voltage say nothing about the cells
+    if (d.no_battery === true) return 'unknown';
     if (d.low_bat === true || d.voltage_low === true) return 'low';
     if (d.voltage_status === 'EXTERNAL' || isMains(d.power)) return 'external';
     if (d.low_bat === false || d.voltage !== null) return 'ok';
     return 'unknown';
+}
+
+/** The share of the low level below which a reading is no battery's (the server's batteries.NoBatteryShare). */
+export const NO_BATTERY_SHARE = 0.5;
+
+/** Whether a voltage is one no battery of a pack with the levels gives (0 V while it is out): below half the low level (the fresh one when lower or the low one unknown); never without a fresh level. */
+export function isNoBattery(v: number | null | undefined, fresh: number | undefined, low?: number | undefined): boolean {
+    if (v === null || v === undefined || fresh === undefined || !(fresh > 0)) return false;
+    const base = low !== undefined && low > 0 && low < fresh ? low : fresh;
+    return v < base * NO_BATTERY_SHARE;
 }
 
 /** "2.90 V", "" for none. */

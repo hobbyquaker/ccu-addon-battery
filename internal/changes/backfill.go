@@ -455,7 +455,7 @@ func (s *Service) Detect(ctx context.Context, address string, from, to int64, dr
 		res.Devices++
 		lv := detect.Levels{}
 		if d.vdp != "" || maxV > 0 {
-			lv = detect.Levels{Fresh: prof.Fresh, Step: prof.Step}
+			lv = detect.Levels{Fresh: prof.Fresh, Step: prof.Step, Low: prof.Low}
 		}
 		det := detect.New(s.o.Params, lv)
 		var results []detect.Result

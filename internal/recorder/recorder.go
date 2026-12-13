@@ -1328,6 +1328,10 @@ type View struct {
 	// VoltageLow: the voltage is at or below the profile's low level (VoltageLow); with LowBat
 	// it is what makes a device "low".
 	VoltageLow bool `json:"voltage_low,omitempty"`
+	// NoBattery: the voltage is one no battery gives (batteries.NoBattery: below half the low
+	// level, 0-0.5 V of a 3 V cell) - the battery is out, or just back in and not measured yet. Neither the voltage nor
+	// a low-battery flag says the cells are empty then.
+	NoBattery bool `json:"no_battery,omitempty"`
 	// Ignored: the user switched the device's monitoring off (SetIgnored).
 	Ignored bool `json:"ignored,omitempty"`
 	// Profile is the battery profile: slots, levels, where it came from.
@@ -1338,9 +1342,10 @@ type View struct {
 // limit where the table has it, else count x per-cell of the slots' chemistry (1x AA alkaline:
 // 1.1 V). It is the addon's own low-battery finding, beside the device's flag: a device whose
 // flag has another limit than its cells need (a self-built one, cells the user set), or none,
-// is still found low. Never for a device that is not on batteries (power: the one in force).
+// is still found low. Never for a device that is not on batteries (power: the one in force), nor
+// for a reading no battery gives (the battery is out: Profile.NoBattery).
 func VoltageLow(v *float64, power string, p batteries.Profile) bool {
-	if v == nil || p.Low <= 0 {
+	if v == nil || p.Low <= 0 || p.NoBattery(*v) {
 		return false
 	}
 	switch power {
@@ -1367,6 +1372,7 @@ func (r *Recorder) Devices(lang string) []View {
 			v.Profile.Slots = []batteries.Slot{}
 		}
 		v.VoltageLow = VoltageLow(d.cur.Voltage, d.Power, d.profile)
+		v.NoBattery = d.cur.Voltage != nil && d.profile.NoBattery(*d.cur.Voltage) && d.profile.Detects()
 		v.ServiceMessagesOff = r.serviceOff[d.Address]
 		if r.names != nil {
 			v.Name = r.names.Name(d.Interface, d.Address)

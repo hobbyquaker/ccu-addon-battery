@@ -1,6 +1,6 @@
 import {describe, expect, it} from 'vitest';
 
-import {DEFAULT_DEVICE_FILTER, activePreset, applyPreset, baselineOf, presetText, type Presets, batteryName, chemistryLabel, originsOf, overrideOf, profileForm, profileFormValid, checkState, compareDevices, describeSlots, evidenceSummary, filterDevices, formatBytes, formatCents, formatDays, formatRange, formatVoltage, fromLocalInput, isMains, isStick, lifeText, loadDeviceFilter, locationText, modelInitials, parsePrice, priceInput, relativeTime, saveDeviceFilter, statusOf, toLocalInput, type DeviceView} from './model.js';
+import {DEFAULT_DEVICE_FILTER, activePreset, applyPreset, baselineOf, presetText, type Presets, batteryName, chemistryLabel, originsOf, overrideOf, profileForm, profileFormValid, checkState, compareDevices, describeSlots, evidenceSummary, filterDevices, formatBytes, formatCents, formatDays, formatRange, formatVoltage, fromLocalInput, isMains, isNoBattery, isStick, lifeText, loadDeviceFilter, locationText, modelInitials, parsePrice, priceInput, relativeTime, saveDeviceFilter, statusOf, toLocalInput, type DeviceView} from './model.js';
 
 const dev = (p: Partial<DeviceView>): DeviceView => ({
     interface: 'HmIP-RF',
@@ -30,6 +30,23 @@ describe('statusOf', () => {
         expect(statusOf(dev({low_bat: false, voltage: 1.1, voltage_low: true}))).toBe('low');
         expect(statusOf(dev({voltage: 1.1, voltage_low: true}))).toBe('low');
         expect(statusOf(dev({unreach: true, voltage_low: true}))).toBe('unreach');
+    });
+    it('says unknown while the battery is out, whatever its flag and voltage say', () => {
+        expect(statusOf(dev({voltage: 0.5, low_bat: true, voltage_low: false, no_battery: true}))).toBe('unknown');
+        expect(statusOf(dev({unreach: true, voltage: 0, no_battery: true}))).toBe('unreach');
+    });
+    it('tells a reading no battery gives', () => {
+        expect(isNoBattery(0, 2.95, 2.2)).toBe(true);
+        expect(isNoBattery(0.5, 2.95, 2.2)).toBe(true);
+        expect(isNoBattery(1.09, 2.95, 2.2)).toBe(true);
+        expect(isNoBattery(1.1, 2.95, 2.2)).toBe(false);
+        expect(isNoBattery(2.3, 2.95, 2.2)).toBe(false);
+        expect(isNoBattery(1.4, 2.95)).toBe(true);
+        expect(isNoBattery(1.48, 2.95)).toBe(false);
+        expect(isNoBattery(2.1, 4.44, 2.2)).toBe(false);
+        expect(isNoBattery(0, undefined)).toBe(false);
+        expect(isNoBattery(0, 0)).toBe(false);
+        expect(isNoBattery(null, 2.95)).toBe(false);
     });
     it('says ignored first for a device the user does not monitor', () => {
         expect(statusOf(dev({ignored: true, low_bat: true, unreach: true}))).toBe('ignored');
@@ -106,7 +123,7 @@ describe('the catalogue', () => {
         // the keys built at run time
         for (const p of ['status.ok', 'status.low', 'status.unreach', 'status.external', 'status.unknown']) keys.add(p);
         for (const k of ['detected', 'confirmed', 'manual', 'import']) keys.add('kind.' + k);
-        for (const r of ['A', 'B', 'C', 'D']) keys.add('rule.' + r);
+        for (const r of ['A', 'B', 'C', 'D', 'F']) keys.add('rule.' + r);
         for (const c of ['high', 'medium', 'low']) keys.add('confidence.' + c);
         for (const s of ['table', 'override', 'guess', 'none']) keys.add('profile.' + s);
         for (const s of ['created', 'merged', 'duplicate']) keys.add('change.record.' + s);

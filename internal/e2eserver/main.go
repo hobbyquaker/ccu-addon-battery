@@ -1,7 +1,8 @@
 // Command e2eserver runs the addon's API and the built web app against a fake openccu-lite
 // (the kit's fakelite) for the browser tests in ui/e2e: the real store, recorder, battery table
 // and overrides, with a few devices - two of a model the table has (one with its low level set
-// on the device), two of a self-built model it lacks - and every request signed in. Development
+// on the device), two of a self-built model it lacks, one whose battery is out - and every
+// request signed in. Development
 // and CI only; it is not in the package.
 //
 //	go run ./internal/e2eserver -addr 127.0.0.1:8795 -www ui/dist
@@ -68,6 +69,12 @@ func main() {
 	s.Paramsets["BidCos-RF/HB-UNI-Sen-IAQ/1.0/1/MAINTENANCE/VALUES"] = map[string]any{"LOWBAT": map[string]any{"TYPE": "BOOL"}, "UNREACH": map[string]any{"TYPE": "BOOL"}}
 	s.Paramsets["BidCos-RF/HB-UNI-Sen-IAQ/1.0/1/WEATHER/VALUES"] = map[string]any{"BATTERY_VOLTAGE": map[string]any{"TYPE": "FLOAT", "UNIT": "V"}, "IAQ_LEVEL": map[string]any{"TYPE": "INTEGER"}}
 	s.State = append(s.State, map[string]any{"interface": "BidCos-RF", "address": "HBIAQ0001:1", "datapoint": "BATTERY_VOLTAGE", "value": 2.95, "ts": time.Now().UTC().Format(time.RFC3339), "confirmed": true, "source": "event"})
+
+	// a thermostat whose battery is out (or just back in): 0.4 V with its flag, a value no
+	// battery gives - not "low"
+	s.Devices["HmIP-RF"] = append(s.Devices["HmIP-RF"], maint("STHD0001", "HmIP-STHD", "1.0")...)
+	s.Paramsets["HmIP-RF/HmIP-STHD/1.0/1/MAINTENANCE/VALUES"] = s.Paramsets["HmIP-RF/HmIP-WRC2/1.2/1/MAINTENANCE/VALUES"]
+	s.Values["HmIP-RF/STHD0001:0/VALUES"] = map[string]any{"OPERATING_VOLTAGE": 0.4, "LOW_BAT": true, "UNREACH": false}
 
 	dir, err := os.MkdirTemp("", "battery-e2e-")
 	if err != nil {

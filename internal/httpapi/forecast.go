@@ -70,7 +70,9 @@ func (o Options) forecasts(ctx context.Context, lang string, soonDays float64) (
 			continue
 		}
 		key := v.Interface + "." + v.Address
-		in := forecast.Input{Profile: v.Profile, Model: models[strings.ToLower(v.Model)], Now: now, LowBat: v.LowBat != nil && *v.LowBat || v.VoltageLow}
+		// while the voltage says the battery is out, the device's flag is the dip's, not the cells'
+		lowBat := v.LowBat != nil && *v.LowBat && !v.NoBattery
+		in := forecast.Input{Profile: v.Profile, Model: models[strings.ToLower(v.Model)], Now: now, LowBat: lowBat || v.VoltageLow}
 		var since int64
 		if l, ok := st.Devices[key]; ok {
 			life := l
@@ -83,7 +85,7 @@ func (o Options) forecasts(ctx context.Context, lang string, soonDays float64) (
 				in.Samples = samples
 			}
 		}
-		d := DeviceForecast{Interface: v.Interface, Address: v.Address, Name: v.Name, Rooms: v.Rooms, Model: v.Model, Image: o.image(v.Model), Slots: v.Profile.Slots, LowBat: v.LowBat != nil && *v.LowBat, VoltageLow: v.VoltageLow, Voltage: v.Voltage, Forecast: forecast.Compute(in, soonDays), low: v.Profile.Low, since: since}
+		d := DeviceForecast{Interface: v.Interface, Address: v.Address, Name: v.Name, Rooms: v.Rooms, Model: v.Model, Image: o.image(v.Model), Slots: v.Profile.Slots, LowBat: lowBat, VoltageLow: v.VoltageLow, Voltage: v.Voltage, Forecast: forecast.Compute(in, soonDays), low: v.Profile.Low, since: since}
 		if d.Slots == nil {
 			d.Slots = []batteries.Slot{}
 		}

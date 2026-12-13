@@ -244,7 +244,7 @@ func (s *Service) applyProfileLocked(x *dev) {
 	x.closed = false
 	lv := detect.Levels{}
 	if x.d.VoltageDP != "" {
-		lv = detect.Levels{Fresh: x.profile.Fresh, Step: x.profile.Step}
+		lv = detect.Levels{Fresh: x.profile.Fresh, Step: x.profile.Step, Low: x.profile.Low}
 	}
 	if x.det == nil {
 		x.det = detect.New(s.o.Params, lv)

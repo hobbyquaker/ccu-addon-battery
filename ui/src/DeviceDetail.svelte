@@ -249,7 +249,7 @@
                 <dd data-testid="outdoor">✓ <span class="bat-muted" data-testid="outdoor-origin">({originText(origins.outdoor)})</span></dd>
             {/if}
             <dt>{t('Voltage')}</dt>
-            <dd class="bat-mono">{formatVoltage(device.voltage, lang) || '–'}{#if device.voltage_ts}{' '}<span class="bat-muted">{relativeTime(device.voltage_ts, Date.now(), lang)}</span>{/if}</dd>
+            <dd class="bat-mono">{formatVoltage(device.voltage, lang) || '–'}{#if device.voltage_ts}{' '}<span class="bat-muted">{relativeTime(device.voltage_ts, Date.now(), lang)}</span>{/if}{#if device.no_battery}{' '}<span class="bat-muted" data-testid="no-battery" title={t('detail.noBattery.title')}>{t('detail.noBattery')}</span>{/if}</dd>
             {#if device.profile?.fresh}
                 <dt>{t('detail.levels')}</dt>
                 <dd data-testid="levels"
