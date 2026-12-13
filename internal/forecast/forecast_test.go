@@ -146,3 +146,42 @@ func TestTrendNeedsThreeLevels(t *testing.T) {
 		t.Errorf("the date moved with the clock: %d -> %d", r.DueAt, later.DueAt)
 	}
 }
+
+// Werner's HB-Sec-RHS-3 (forum, 2026-12-13): 2.4 V from 24.11., 2.3 V from 30.11., 0 V on 12.12.
+// while the battery was out, then 2.9/2.7/2.8 V from the new CR2477; the change booked by hand
+// at 18:15. The page said "überfällig" a day after the change: the line ran through the old
+// cell's samples and the 0 V dip and met the low level "now". Only the new batteries' samples
+// count, and no reading no battery gives: too few for a line, no date, state unknown.
+func TestTrendAfterAChangeThroughADip(t *testing.T) {
+	now := time.UnixMilli(ms(1000))
+	change := ms(999) - 6*3600*1000
+	var samples []store.Sample
+	add := func(ts int64, v float64) { samples = append(samples, store.Sample{TS: ts, Voltage: f(v)}) }
+	for d := 19.0; d >= 1; d -= 2 {
+		v := 2.3
+		if d > 13 {
+			v = 2.4
+		}
+		add(ms(1000-d), v)
+	}
+	add(change+5*60*1000, 0)
+	add(change+3*3600*1000, 2.9)
+	add(change+7*3600*1000, 2.7)
+	add(ms(1000)-3600*1000, 2.8)
+	rhs3 := batteries.Profile{Fresh: 2.95, Low: 2.2, Step: 0.15}
+	life := &stats.DeviceLife{RunningSince: change}
+	// what the page did: every sample of the window in the line
+	if old := Compute(Input{Profile: batteries.Profile{Low: 2.2}, Samples: samples, Now: now}, 30); old.State != StateDue {
+		t.Fatalf("the report's state not reproduced: %+v %+v", old, old.Trend)
+	}
+	r := Compute(Input{Profile: rhs3, Life: life, Samples: samples, Now: now}, 30)
+	if r.State != StateUnknown || r.DueAt != 0 || r.Trend != nil {
+		t.Fatalf("%+v %+v", r, r.Trend)
+	}
+	// without a booked change the dip alone is left out: the old cell's line does not fall to
+	// the low level within the horizon
+	r = Compute(Input{Profile: rhs3, Samples: samples, Now: now}, 30)
+	if r.State == StateDue || r.Trend == nil || r.Trend.Points != len(samples)-1 {
+		t.Fatalf("no change: %+v %+v", r, r.Trend)
+	}
+}

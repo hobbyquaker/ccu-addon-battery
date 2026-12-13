@@ -108,7 +108,11 @@ func Compute(in Input, soonDays float64) Result {
 	if in.Life != nil && in.Life.RunningSince > 0 && r.ExpectedDays > 0 {
 		r.DueAt = in.Life.RunningSince + int64((r.ExpectedDays-Margin)*dayMs)
 	}
-	if t := trend(in.Samples, in.Profile.Low, nowMs); t != nil {
+	var since int64
+	if in.Life != nil {
+		since = in.Life.RunningSince
+	}
+	if t := trend(in.Samples, in.Profile, since, nowMs); t != nil {
 		r.Trend = t
 		if t.ReachLowAt > 0 && (r.DueAt == 0 || t.ReachLowAt < r.DueAt) {
 			r.DueAt = t.ReachLowAt
@@ -134,13 +138,22 @@ func Compute(in Input, soonDays float64) Result {
 }
 
 // trend fits a line through the voltage samples of the last TrendWindow (a least-squares
-// regression) and says when it meets low; nil when the samples cannot carry a line.
-func trend(samples []store.Sample, low float64, nowMs int64) *Trend {
+// regression) and says when it meets the profile's low level; nil when the samples cannot carry
+// a line. Only the current batteries' samples count - those from since on, the last recorded
+// change (0: none) -, and no reading no battery gives (Profile.NoBattery: 0 V while the battery
+// was out): the old cells' curve, or a dip at the change, said nothing about the new ones, and
+// with both a device was "overdue" a day after its change.
+func trend(samples []store.Sample, p batteries.Profile, since, nowMs int64) *Trend {
+	low := p.Low
 	from := nowMs - TrendWindow.Milliseconds()
+	start := from
+	if since > start {
+		start = since
+	}
 	var xs, ys []float64
 	var lastTS int64
 	for _, s := range samples {
-		if s.Voltage == nil || s.TS < from || s.TS > nowMs {
+		if s.Voltage == nil || s.TS < start || s.TS > nowMs || p.NoBattery(*s.Voltage) {
 			continue
 		}
 		lastTS = s.TS
