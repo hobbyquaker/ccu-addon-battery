@@ -36,7 +36,7 @@ and language):
   forecast behind it is in the Devices table's *Due* column: the expected life is the median of
   the device's own lives, with fewer than two the median of its model here, else the battery
   table's figure; due is the last change plus that minus a fortnight, pulled forward when the
-  voltage trend of the last weeks reaches the low level earlier. A trend needs at least three
+  voltage trend of the last weeks - of the current batteries only - reaches the low level earlier. A trend needs at least three
   different voltages: a single 0.1 V step is none yet.
 - **Statistics:** the last twelve months in numbers, the devices with the shortest lives, the life
   per model and per size, and the exports.
@@ -261,12 +261,18 @@ of two things holds - the current values are compared, nothing has to be watched
   addon was installed. The device page then says that the low level is reached and the device
   itself reports no low battery.
 
-A device that is unreachable shows that instead; one on a power supply unit is never low.
+A device that is unreachable shows that instead; one on a power supply unit is never low. A
+voltage below half the low level is none a battery gives: some devices (self-built HB-Sec-RHS-3,
+for one) report 0-0.5 V and *Battery low* while the battery is out and until their first status
+message after it is back in. Such a value does not count as low - the device page says "no
+battery measured", the status is *Unknown* - and it feeds neither the forecast nor the voltage
+curve.
 
 ## Detecting a battery change
 
-A device restart (`BOOTED`), a voltage jump to the fresh level, or the low-battery flag clearing
-makes a *candidate*. Re-seating the same half-used cells looks the same for a while - their voltage
+A device restart (`BOOTED`), a voltage jump to the fresh level, the low-battery flag clearing, or
+a voltage that comes back above the one before after a value no battery gives makes a
+*candidate*. Re-seating the same half-used cells looks the same for a while - their voltage
 recovers once the load is off - so a candidate is checked for a day: when the voltage still holds
 the fresh level then, the detection is confirmed; otherwise it is logged as a boot. A restart after
 which the voltage is no higher than before - a firmware update, a reset - is logged as a boot at

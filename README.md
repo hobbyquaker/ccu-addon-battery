@@ -37,8 +37,8 @@ mit dessen Design und Sprache):
   Liste kopierbar; je Größe, welche Batterien im Vorrat sind, die der Wechseldialog dann vorschlägt. Die Prognose dahinter steht in der Spalte *Fällig* der Geräteliste: die erwartete
   Haltedauer ist der Median der eigenen Haltedauern des Geräts, bei weniger als zwei der Median
   seines Modells hier, sonst die Angabe der Batterietabelle; fällig ist der letzte Wechsel plus
-  diese Dauer minus zwei Wochen, vorgezogen, wenn der Spannungstrend der letzten Wochen die
-  Leer-Schwelle früher erreicht. Ein Trend braucht mindestens drei verschiedene Spannungswerte:
+  diese Dauer minus zwei Wochen, vorgezogen, wenn der Spannungstrend der letzten Wochen – nur der
+  aktuellen Batterien – die Leer-Schwelle früher erreicht. Ein Trend braucht mindestens drei verschiedene Spannungswerte:
   eine einzelne Stufe von 0,1 V ist noch keiner.
 - **Statistik:** die letzten zwölf Monate in Zahlen, die Geräte mit den kürzesten Haltedauern, die
   Haltedauer je Modell und je Größe, und die Exporte.
@@ -281,12 +281,18 @@ beobachtet werden:
   Geräteseite sagt dann, dass die Leer-Schwelle erreicht ist und das Gerät selbst keine leere
   Batterie meldet.
 
-Ein nicht erreichbares Gerät zeigt stattdessen das; eines am Netzteil ist nie leer.
+Ein nicht erreichbares Gerät zeigt stattdessen das; eines am Netzteil ist nie leer. Eine Spannung
+unter der Hälfte der Leer-Schwelle liefert keine Batterie: Manche Geräte (etwa selbstgebaute
+HB-Sec-RHS-3) melden 0–0,5 V und *Batterie leer*, solange die Batterie heraus ist und bis zur
+ersten Statusmeldung nach dem Einsetzen. Ein solcher Wert zählt nicht als leer – die Geräteseite
+sagt „keine Batterie gemessen“, der Status ist *Unbekannt* –, und er fließt weder in die
+Vorhersage noch in den Spannungsverlauf ein.
 
 ## Wie ein Batteriewechsel erkannt wird
 
-Ein Neustart des Geräts (`BOOTED`), ein Spannungssprung auf das Frischniveau oder das Erlöschen
-der Batterie-leer-Meldung ergibt einen *Kandidaten*. Dieselben halb verbrauchten Zellen neu
+Ein Neustart des Geräts (`BOOTED`), ein Spannungssprung auf das Frischniveau, das Erlöschen
+der Batterie-leer-Meldung oder eine Spannung, die nach einem Wert ohne Batterie über der vorherigen
+zurückkommt, ergibt einen *Kandidaten*. Dieselben halb verbrauchten Zellen neu
 einzusetzen sieht eine Weile genauso aus – ihre Spannung erholt sich, sobald die Last weg ist –,
 deshalb wird ein Kandidat einen Tag lang geprüft: hält die Spannung dann noch das Frischniveau, ist
 die Erkennung bestätigt, sonst wird sie als Neustart protokolliert. Ein Neustart, nach dem die

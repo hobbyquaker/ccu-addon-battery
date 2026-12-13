@@ -237,6 +237,10 @@
       "type": "boolean",
       "description": "the voltage is at or below the profile's low level; with low_bat it is what makes a device low"
      },
+     "no_battery": {
+      "type": "boolean",
+      "description": "the voltage is one no battery gives (below half the profile's low level): the battery is out, or just back in and not measured yet; neither voltage_low nor low_bat makes the device low then"
+     },
      "unreach": {
       "type": [
        "boolean",
@@ -417,7 +421,7 @@
      },
      "rule": {
       "type": "string",
-      "description": "the rules that fired, e.g. A+B; E for a manual entry"
+      "description": "the rules that fired, e.g. A+B; F: the voltage back after a reading no battery gives; E for a manual entry"
      },
      "status": {
       "description": "candidate: still being checked (in the inbox, can be answered); pending: in the inbox, the check passed",

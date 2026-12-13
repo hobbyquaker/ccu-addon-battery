@@ -60,12 +60,40 @@ A **trigger** opens a candidate:
 | **B** | the voltage exceeds the highest value of the last 30 days by the step **and** reaches the fresh level |
 | **C** | the low-battery flag goes from true to false |
 | **D** | the first report after two days of silence is at the fresh level and half a step above the last one |
+| **F** | after a reading no battery gives (see below), the voltage comes back at least half a step above the last real reading before it |
 | **E** | the user (or a script) records the change: not a detection, booked as given |
 
 Values the addon *read* rather than received (its start-up read, the system's sweep, entries
 the system restored after a restart) never trigger. A second trigger while a candidate is open
 attaches to it (its evidence lists both). Once a change is offered or recorded, triggers within
 the next 24 h are ignored (the debounce).
+
+## A reading no battery gives
+
+A voltage below half the pack's low level (`batteries.NoBatteryShare`; half the fresh level where
+that is lower or the low level unknown: 1.1 V for 2× AA, or a CR2477 with a low level of 2.2 V) is
+no level of any cells: a device stops working long before. Some
+devices report it while the battery is out or just back in - a self-built HB-Sec-RHS-3 says 0-0.5 V
+with its low-battery flag until its first cyclic status message brings the new cell's voltage.
+Such a reading
+
+- triggers nothing, decides no candidate, is not the voltage before a trigger and not part of the
+  30-day maximum; a low-battery flag that comes with it (in the same report, before or after it)
+  is not taken as the cells' flag, so its clearing is no rule C;
+- makes the next real reading a rule F trigger when that is half a step above the last real one
+  before the dip: other cells went in. The same cells re-seated come back at their level and
+  trigger nothing;
+- is not *Battery low*: the device list's status is *Unknown*, the device page says "no battery
+  measured" (`no_battery` on `GET devices`), and neither the voltage nor the device's flag makes
+  the forecast's state `low` or sends the low notice;
+- is stored as it came, but left out of the forecast's trend and the device page's chart (with
+  the flag it came with).
+
+A candidate of rule F is offered when the reading after the window holds the fresh level as
+usual, **or** a full step above the voltage before the dip: a device may read new cells below the
+table's fresh level (the HB-Sec-RHS-3 says 2.8-2.9 V for a new CR2477, the table 2.95 V), and
+rule B alone, which needs the fresh level, never fired for it. Confidence medium (high with
+`BOOTED` and a jump).
 
 ## Why a candidate is checked first
 
@@ -120,7 +148,7 @@ never for a candidate still being checked.
 | Confidence | When |
 | --- | --- |
 | high | rule A with a full step of a jump (or after a low-battery phase); rule B with an UNREACH gap in the hour before |
-| medium | rule A with half a step; rule B; rule C confirmed by the voltage |
+| medium | rule A with half a step; rule B; rule C confirmed by the voltage; rule F |
 | low | rule D; rule C on a device without a voltage; `unconfirmed` |
 
 Whatever the confidence, the detection waits in the inbox. A candidate still being checked has no
