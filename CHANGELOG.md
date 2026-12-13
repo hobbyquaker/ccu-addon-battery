@@ -1,5 +1,22 @@
 # Changelog
 
+## [1.7.8] - 2026-12-13
+
+- **A battery change through "no battery" is detected.** Some devices (the self-built HB-Sec-RHS-3, for one) report
+  0-0.5 V and *Batterie leer* while the battery is out and until their first status message after the new one went
+  in, and then read a new coin cell at 2.8-2.9 V, below the battery table's fresh level: the jump rule never fired, and
+  the change was found only now and then. A voltage that comes back above the one before after such a value is now a
+  detection of its own; it waits in the inbox like the others and is confirmed when the voltage still holds a full
+  step above the old one a day later. The same cell put back in comes back at its level and is no change. (reported by
+  Werner in the homematic-forum)
+- **A value no battery gives is not an empty battery.** A voltage below half the low level is what a device says while
+  its battery is out: it no longer shows *Batterie leer* or sends the low notice (the device page says *keine Batterie
+  gemessen*, the status is *Unbekannt* until the next real value), and it is left out of the forecast and the voltage
+  curve, where it stood as a drop to 0 V. (reported by Werner in the homematic-forum)
+- **No "überfällig" right after a change.** The voltage trend ran through the old batteries' values and the 0 V of the
+  change and met the low level at once: a day after the new battery went in, the device was overdue. The trend now
+  counts only the current batteries' values. (reported by Werner in the homematic-forum)
+
 ## [1.7.7] - 2026-12-06
 
 - **The menu bar looks like Logic's and Homematic Manager's.** The app's bar is now the bar of the shared UI kit
