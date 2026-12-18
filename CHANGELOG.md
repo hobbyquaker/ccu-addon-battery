@@ -1,5 +1,16 @@
 # Changelog
 
+## [1.7.9] - 2026-12-18
+
+- **One log line while the radio process starts, not one per device.** While hmipserver starts after a reboot,
+  every read of a device's voltage answers "HmIP-RF is still starting", and the addon wrote that line for every
+  HmIP device, several a second. It now says once that the interface is still starting, stops asking its devices,
+  tries again with the same growing pause as for an interface not learned yet (or at once when the system says it
+  is up), and says when it answers. A classic CCU's radio process that refuses the connection while it starts is
+  treated the same way. The low-battery levels of the devices are read once the process answers, where a failed read
+  used to wait a day. Errors of single devices stay in the log, one line for all devices with the same error.
+  (reported by hobbyquaker)
+
 ## [1.7.8] - 2026-12-13
 
 - **A battery change through "no battery" is detected.** Some devices (the self-built HB-Sec-RHS-3, for one) report
