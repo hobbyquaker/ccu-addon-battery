@@ -95,8 +95,19 @@ func (r *Recorder) readLimits(ctx context.Context) time.Duration {
 	r.mu.Unlock()
 	sort.Slice(todo, func(i, j int) bool { return todo[i].Address < todo[j].Address })
 	changed := 0
+	r.mu.Lock()
+	ifs := make([]string, len(todo)) // a learn may replace a device's row meanwhile
 	for i, d := range todo {
-		if i > 0 {
+		ifs[i] = d.Interface
+	}
+	r.mu.Unlock()
+	down := map[string]bool{} // the interfaces still starting: their devices stay due
+	readOne := false
+	for i, d := range todo {
+		if down[ifs[i]] {
+			continue
+		}
+		if readOne {
 			select {
 			case <-ctx.Done():
 				return next
@@ -109,8 +120,18 @@ func (r *Recorder) readLimits(ctx context.Context) time.Duration {
 		delete(r.limitWant, k)
 		r.limitRead[k] = r.o.Now()
 		r.mu.Unlock()
+		readOne = true
 		vals, err := r.o.Source.Read(ctx, d.Interface, addr, "MASTER")
 		if err != nil {
+			if notReady(err) {
+				// the interface process is still starting: none of its devices would answer.
+				// This one and the rest stay due and are read once the process answers.
+				r.mu.Lock()
+				delete(r.limitRead, k)
+				r.mu.Unlock()
+				down[ifs[i]] = true
+				continue
+			}
 			continue // not cached, not reachable: the value known stays
 		}
 		v := 0.0
@@ -132,6 +153,9 @@ func (r *Recorder) readLimits(ctx context.Context) time.Duration {
 	}
 	if len(todo) > 0 && next > LimitRefresh {
 		next = LimitRefresh
+	}
+	if len(down) > 0 && next > r.o.LearnRetryMax {
+		next = r.o.LearnRetryMax
 	}
 	return next
 }

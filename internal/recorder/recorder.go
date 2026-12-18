@@ -91,6 +91,9 @@ type Recorder struct {
 	// unlearned are the interfaces whose devices could not be learned yet, by name; "" is the
 	// interface list itself. Only the Run loop touches it.
 	unlearned map[string]*unlearned
+	// waiting are the interfaces whose :0 reads said they are still starting (ready.go), by
+	// name; read again with the same backoff. Only the Run loop touches it.
+	waiting map[string]*unlearned
 	// limitRead is when each device's LOW_BAT_LIMIT was last read in this run, limitWant the
 	// devices whose limit is to be read again soon (CONFIG_PENDING), limitWake wakes the reader
 	limitRead map[string]time.Time
@@ -175,7 +178,7 @@ func New(o Options) *Recorder {
 		o.ServiceOffEvery = 10 * time.Minute
 	}
 	r := &Recorder{o: o, logf: o.Log, devs: map[string]*device{}, state: "starting", last: map[string]store.Sample{}, ctx: context.Background(),
-		unlearned: map[string]*unlearned{}, limitRead: map[string]time.Time{}, limitWant: map[string]bool{}, limitWake: make(chan struct{}, 1)}
+		unlearned: map[string]*unlearned{}, waiting: map[string]*unlearned{}, limitRead: map[string]time.Time{}, limitWant: map[string]bool{}, limitWake: make(chan struct{}, 1)}
 	return r
 }
 
@@ -248,8 +251,10 @@ func (r *Recorder) Run(ctx context.Context) error {
 		select {
 		case <-retry.C:
 			armed = false
-			if r.learn(ctx, r.unlearnedNames()) > 0 {
+			if len(r.unlearned) > 0 && r.learn(ctx, r.unlearnedNames()) > 0 {
 				reseed("devices learned")
+			} else if len(r.waiting) > 0 {
+				r.reread(ctx, r.waitingNames())
 			}
 			arm()
 			continue
@@ -276,6 +281,8 @@ func (r *Recorder) Run(ctx context.Context) error {
 			if m.Interface != nil && ifaces.IsSupported(m.Interface.Interface) && (m.Interface.State == "up" || m.Interface.State == "restarted" || m.Interface.State == "added") {
 				if r.learn(ctx, []string{m.Interface.Interface}) > 0 {
 					reseed("interface " + m.Interface.State)
+				} else if r.waiting[m.Interface.Interface] != nil {
+					r.reread(ctx, []string{m.Interface.Interface})
 				}
 				arm()
 			}
@@ -373,13 +380,15 @@ func (r *Recorder) backoff(attempts int) time.Duration {
 	return d
 }
 
-// retryDelay is when to try the unlearned interfaces again (the one tried least often decides);
+// retryDelay is when to try the unlearned and the waiting interfaces again (the one tried least often decides);
 // 0 when every interface is learned.
 func (r *Recorder) retryDelay() time.Duration {
 	var d time.Duration
-	for _, u := range r.unlearned {
-		if b := r.backoff(u.attempts); d == 0 || b < d {
-			d = b
+	for _, m := range []map[string]*unlearned{r.unlearned, r.waiting} {
+		for _, u := range m {
+			if b := r.backoff(u.attempts); d == 0 || b < d {
+				d = b
+			}
 		}
 	}
 	return d
@@ -733,40 +742,91 @@ func (r *Recorder) seed(ctx context.Context) (string, error) {
 	for _, e := range snap.Entries {
 		r.apply(e, false)
 	}
+	if err := r.readZero(ctx, nil); err != nil {
+		return snap.EventID, err
+	}
+	return snap.EventID, nil
+}
+
+// readZero reads the :0 VALUES of the interfaces named (nil: all): every tracked HmIP device's
+// and the BidCos devices' cacheBidCos needs. An interface that says it is still starting
+// (notReady) stops its part of the sweep at the first such answer and waits (one log line, read
+// again with the learning backoff, or at once when the stream says it is up); one that was
+// waiting and answers now is said so. A device's own error is logged, one line per distinct
+// error at the end of the sweep.
+func (r *Recorder) readZero(ctx context.Context, only []string) error {
+	sw := newSweep(only)
+	err := r.readHmIP(ctx, sw)
+	if err == nil {
+		err = r.cacheBidCos(ctx, sw)
+	}
+	sw.errs.log(r.logf)
+	if err != nil {
+		return err
+	}
+	for _, name := range r.waitingNames() {
+		if sw.covers(name) && !sw.down[name] {
+			r.ready(name, sw.read[name])
+		}
+	}
+	return nil
+}
+
+// readZeros reads the :0 VALUES of the devices in turn, ReadPause apart, and hands each answer
+// to use. A device of an interface found still starting is not asked.
+func (r *Recorder) readZeros(ctx context.Context, sw *sweep, devs []*device, use func(*device, map[string]litesource.RawValue)) error {
+	asked := false
+	for _, d := range devs {
+		if sw.down[d.Interface] {
+			continue
+		}
+		if asked {
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(r.o.ReadPause):
+			}
+		}
+		asked = true
+		vals, err := r.o.Source.Read(ctx, d.Interface, d.Address+":0", "VALUES")
+		if err != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			if notReady(err) {
+				sw.down[d.Interface] = true
+				r.wait(d.Interface, err)
+				continue
+			}
+			sw.errs.add(d.Interface, d.Address, err)
+			continue
+		}
+		sw.read[d.Interface]++
+		use(d, vals)
+	}
+	return nil
+}
+
+// readHmIP reads every tracked HmIP device's :0 VALUES from hmipserver's cache (free on air).
+func (r *Recorder) readHmIP(ctx context.Context, sw *sweep) error {
 	r.mu.Lock()
 	var hmip []*device
 	for _, d := range r.devs {
-		if d.hmip && d.tracked {
+		if d.hmip && d.tracked && sw.covers(d.Interface) {
 			hmip = append(hmip, d)
 		}
 	}
 	r.mu.Unlock()
 	sort.Slice(hmip, func(i, j int) bool { return hmip[i].Address < hmip[j].Address })
 	ts := r.o.Now()
-	for i, d := range hmip {
-		if i > 0 {
-			select {
-			case <-ctx.Done():
-				return snap.EventID, ctx.Err()
-			case <-time.After(r.o.ReadPause):
-			}
-		}
-		vals, err := r.o.Source.Read(ctx, d.Interface, d.Address+":0", "VALUES")
-		if err != nil {
-			r.logf("recorder: %s %s:0 VALUES: %v", d.Interface, d.Address, err)
-			continue
-		}
+	return r.readZeros(ctx, sw, hmip, func(d *device, vals map[string]litesource.RawValue) {
 		for k, v := range vals {
 			if !isKey(k) {
 				continue
 			}
 			r.apply(litesource.Event{Interface: d.Interface, Address: d.Address + ":0", Key: k, Value: json.RawMessage(v), TS: ts, Confirmed: true, Source: "sweep"}, false)
 		}
-	}
-	if err := r.cacheBidCos(ctx); err != nil {
-		return snap.EventID, err
-	}
-	return snap.EventID, nil
+	})
 }
 
 // SourceCache marks a value read from an interface process's cache: it sets the current value
@@ -779,37 +839,24 @@ const SourceCache = "cache"
 // battery device that never changed its flag since the addon came stays "unknown" for good. rfd
 // answers the MAINTENANCE channel from its cache - nothing goes on air, a sleeping device is never
 // asked. A device the state store already seeded is not read again.
-func (r *Recorder) cacheBidCos(ctx context.Context) error {
+func (r *Recorder) cacheBidCos(ctx context.Context, sw *sweep) error {
 	r.mu.Lock()
 	var todo []*device
 	for _, d := range r.devs {
-		if d.tracked && d.Interface == "BidCos-RF" && d.LowBatDP != "" && d.cur.LowBat == nil {
+		if d.tracked && d.Interface == "BidCos-RF" && d.LowBatDP != "" && d.cur.LowBat == nil && sw.covers(d.Interface) {
 			todo = append(todo, d)
 		}
 	}
 	r.mu.Unlock()
 	sort.Slice(todo, func(i, j int) bool { return todo[i].Address < todo[j].Address })
 	ts := r.o.Now()
-	for i, d := range todo {
-		if i > 0 {
-			select {
-			case <-ctx.Done():
-				return ctx.Err()
-			case <-time.After(r.o.ReadPause):
-			}
-		}
-		vals, err := r.o.Source.Read(ctx, d.Interface, d.Address+":0", "VALUES")
-		if err != nil {
-			r.logf("recorder: %s %s:0 VALUES: %v", d.Interface, d.Address, err)
-			continue
-		}
+	return r.readZeros(ctx, sw, todo, func(d *device, vals map[string]litesource.RawValue) {
 		for _, k := range []string{"LOWBAT", "UNREACH"} {
 			if v, ok := vals[k]; ok {
 				r.apply(litesource.Event{Interface: d.Interface, Address: d.Address + ":0", Key: k, Value: json.RawMessage(v), TS: ts, Confirmed: true, Source: SourceCache}, false)
 			}
 		}
-	}
-	return nil
+	})
 }
 
 func isKey(k string) bool {
