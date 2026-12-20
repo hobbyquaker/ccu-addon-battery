@@ -1,5 +1,18 @@
 # Changelog
 
+## [1.7.10] - 2026-12-20
+
+- **piVCCU: why the stick vanishes, and what helps.** On piVCCU the stick could be "not present" after an update
+  ("no stick with the UUID ... is mounted") and come back only with a restart of piVCCU. The cause is outside the
+  addon: piVCCU keeps the CCU's mount points in the host's `/tmp`, and Debian 13 (trixie) removes what in `/tmp` has
+  not been used for ten days, which takes the stick's mount out of the CCU; the addon notices at its next start. The
+  READMEs give the remedy on the host (`x /tmp/pivccu-*` in `/etc/tmpfiles.d/pivccu.conf`, then restart piVCCU
+  once). 1.7.1's recognition by the database on the stick cannot help there, because nothing is mounted at all.
+  (reported by Slice in the homematic-forum)
+- **A stick that is not present: the message says what is mounted instead.** The error on the settings page and in
+  the journal (once per change) names what the system has mounted at `/media/usb<N>` - a stick with another label or
+  UUID, one whose label and UUID cannot be read - or that nothing is mounted there.
+
 ## [1.7.9] - 2026-12-18
 
 - **One log line while the radio process starts, not one per device.** While hmipserver starts after a reboot,
