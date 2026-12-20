@@ -410,11 +410,33 @@ func (l Location) Find(addonDir string, mounts []Mount) (string, *Mount, error) 
 	}
 	switch {
 	case strings.HasPrefix(l.ID, prefixUUID):
-		return "", nil, fmt.Errorf("%w: no stick with the UUID %s is mounted", ErrNotPresent, strings.TrimPrefix(l.ID, prefixUUID))
+		return "", nil, fmt.Errorf("%w: no stick with the UUID %s is mounted (%s)", ErrNotPresent, strings.TrimPrefix(l.ID, prefixUUID), seenMounts(mounts))
 	case strings.HasPrefix(l.ID, prefixPath):
-		return "", nil, fmt.Errorf("%w: no stick is mounted at %s", ErrNotPresent, strings.TrimPrefix(l.ID, prefixPath))
+		return "", nil, fmt.Errorf("%w: no stick is mounted at %s (%s)", ErrNotPresent, strings.TrimPrefix(l.ID, prefixPath), seenMounts(mounts))
 	}
-	return "", nil, fmt.Errorf("%w: no stick labelled %q is mounted", ErrNotPresent, strings.TrimPrefix(l.ID, prefixLabel))
+	return "", nil, fmt.Errorf("%w: no stick labelled %q is mounted (%s)", ErrNotPresent, strings.TrimPrefix(l.ID, prefixLabel), seenMounts(mounts))
+}
+
+// seenMounts says what the system has mounted at /media/usb<N> when the location's stick is not
+// among it: "nothing is mounted at /media/usb<N>" tells a stick the system no longer mounts (pulled,
+// or its mount gone - piVCCU's mount points in the host's /tmp are removed by a host that cleans
+// /tmp, Debian 13 after 10 days) apart from another stick, or one whose name the system cannot read.
+func seenMounts(mounts []Mount) string {
+	if len(mounts) == 0 {
+		return "nothing is mounted at /media/usb<N>"
+	}
+	seen := make([]string, len(mounts))
+	for i, m := range mounts {
+		switch m.Kind() {
+		case "label":
+			seen[i] = fmt.Sprintf("%s labelled %q", m.Path, m.Label)
+		case "uuid":
+			seen[i] = fmt.Sprintf("%s with the UUID %s", m.Path, m.UUID)
+		default:
+			seen[i] = fmt.Sprintf("%s (%s) without a readable label or UUID", m.Path, m.Device)
+		}
+	}
+	return "mounted: " + strings.Join(seen, ", ")
 }
 
 // holdsDatabase says whether a folder holds this addon's database file or its change log.

@@ -180,7 +180,8 @@ func (s *Store) Retry() bool {
 	dir, byContent, err := s.loc.Find(s.cfg.AddonDir, mounts)
 	if err != nil {
 		s.err = err
-		if strings.Contains(err.Error(), "cannot tell which") && err.Error() != s.lastFindErr {
+		// once per change: what is mounted instead belongs in the journal for a report
+		if err.Error() != s.lastFindErr {
 			s.logf("store: %v", err)
 		}
 		s.lastFindErr = err.Error()

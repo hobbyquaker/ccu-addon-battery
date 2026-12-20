@@ -791,12 +791,16 @@ func TestFindByContent(t *testing.T) {
 		{name: "the database in another folder is not this location's", loc: Location{ID: prefixUUID + uuid, Folder: "other"}, files: map[int][]string{0: {"../" + DefaultFolder + "/" + FileName}}, want: -1, errMatch: "no stick with the UUID " + uuid},
 		{name: "no database on any unreadable stick: none begun", loc: Location{ID: prefixUUID + uuid}, want: -1, errMatch: "no stick with the UUID " + uuid},
 		{name: "a stick the system names with another UUID is not taken", loc: Location{ID: prefixUUID + uuid}, files: map[int][]string{2: {FileName}}, want: -1, errMatch: "no stick with the UUID"},
+		{name: "the error names what is mounted instead", loc: Location{ID: prefixUUID + uuid}, mounts: []int{0, 2}, want: -1, errMatch: "usb1 (/dev/sda1) without a readable label or UUID, "},
+		{name: "the error names a stick with another UUID", loc: Location{ID: prefixUUID + uuid}, mounts: []int{2}, want: -1, errMatch: "usb3 with the UUID AAAA-BBBB)"},
+		{name: "a label location names a labelled stick", loc: Location{ID: prefixLabel + "BATTERY"}, mounts: []int{2}, want: -1, errMatch: `no stick labelled "BATTERY" is mounted (mounted: `},
 		{name: "a label location the same way", loc: Location{ID: prefixLabel + "BATTERY"}, files: map[int][]string{1: {FileName}}, want: 1, content: true},
 		{name: "two unreadable sticks with a database: refused", loc: Location{ID: prefixUUID + uuid}, files: map[int][]string{0: {FileName}, 1: {FileName + DeltaSuffix}}, want: -1, errMatch: "cannot tell which is UUID " + uuid},
 		{name: "the named stick wins over an unreadable one", loc: Location{ID: prefixUUID + "AAAA-BBBB"}, files: map[int][]string{0: {FileName}, 2: {FileName}}, want: 2},
 		{name: "usb-path: stays by its mount point", loc: Location{ID: prefixPath + "MOUNT1"}, files: map[int][]string{0: {FileName}}, want: 1},
 		{name: "a folder named like the file is no database", loc: Location{ID: prefixUUID + uuid}, files: map[int][]string{0: {FileName + "/"}}, want: -1, errMatch: "no stick with the UUID"},
-		{name: "nothing mounted", loc: Location{ID: prefixUUID + uuid}, mounts: []int{}, want: -1, errMatch: "no stick with the UUID"},
+		{name: "nothing mounted", loc: Location{ID: prefixUUID + uuid}, mounts: []int{}, want: -1, errMatch: "no stick with the UUID " + uuid + " is mounted (nothing is mounted at /media/usb<N>)"},
+		{name: "nothing mounted, a label location", loc: Location{ID: prefixLabel + "BATTERY"}, mounts: []int{}, want: -1, errMatch: "(nothing is mounted at /media/usb<N>)"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			root := t.TempDir()
@@ -908,6 +912,12 @@ func TestStoreOnAnUnreadableStick(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(stick, DefaultFolder)); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("something was begun on the unreadable stick: %v", err)
+	}
+	// the journal says once what is mounted instead, however often it is retried
+	s.Retry()
+	s.Retry()
+	if n := countLog("store: the storage location is not present: no stick with the UUID 1c1f4ae7-d45c-46c8-b404-851149014dee is mounted (mounted: " + stick + " (/dev/sda1) without a readable label or UUID)"); n != 1 {
+		t.Fatalf("not present logged %d times: %q", n, logged)
 	}
 	s.UpsertDevice(Device{Interface: "HmIP-RF", Address: "A", Model: "HmIP-WRC2", FirstSeen: 1, LastSeen: 1})
 

@@ -358,6 +358,18 @@ label is `usb-uuid:<uuid>` or `usb-path:/media/usb<N>` there). Where the system 
 or UUID (piVCCU, for some sticks), the addon recognises its stick by the database in the chosen folder on it; the details are in
 [docs/storage.md](docs/storage.md).
 
+**The stick is suddenly "not present" (piVCCU):** the message names what the system has mounted instead
+of the stick, and "nothing is mounted at /media/usb<N>" means the system no longer mounts it. On piVCCU with a
+Debian 13 (trixie) host this happens about ten days after piVCCU's start: piVCCU keeps the CCU's mount points
+in the host's `/tmp`, and Debian 13 removes what in `/tmp` has not been used for ten days, taking the stick
+out of the CCU. It shows at the latest at the addon's next update. The remedy, on the Raspberry Pi (the host,
+not inside the CCU), then restart piVCCU once:
+
+```sh
+echo 'x /tmp/pivccu-*' | sudo tee /etc/tmpfiles.d/pivccu.conf
+sudo systemctl restart pivccu
+```
+
 ### Uninstall
 
 Removes the program and keeps `/usr/local/addons/battery/etc` (the settings), `var` (the

@@ -385,6 +385,18 @@ Namen steht dort als `usb-uuid:<uuid>` oder `usb-path:/media/usb<N>`). Kann das 
 Sticks nicht lesen (piVCCU, bei manchen Sticks), erkennt das Addon seinen Stick an der Datenbank im gewählten Ordner darauf; die Einzelheiten stehen in
 [docs/storage.md](docs/storage.md).
 
+**Der Stick ist plötzlich „nicht vorhanden“ (piVCCU):** Die Meldung nennt, was das System statt des Sticks
+eingebunden hat, und „nothing is mounted at /media/usb<N>“ heißt: Das System bindet den Stick nicht mehr ein.
+Auf piVCCU mit einem Debian 13 (Trixie) als Host ist das der Normalfall nach etwa zehn Tagen: piVCCU legt die
+Einhängepunkte der CCU in `/tmp` des Hosts an, und Debian 13 räumt in `/tmp` auf, was zehn Tage nicht benutzt
+wurde; damit verschwindet der Stick aus der CCU. Bemerkbar wird das spätestens beim nächsten Update des Addons.
+Abhilfe auf dem Raspberry Pi (dem Host, nicht in der CCU), danach piVCCU einmal neu starten:
+
+```sh
+echo 'x /tmp/pivccu-*' | sudo tee /etc/tmpfiles.d/pivccu.conf
+sudo systemctl restart pivccu
+```
+
 ### Deinstallation
 
 Entfernt das Programm und behält `/usr/local/addons/battery/etc` (die Einstellungen), `var`

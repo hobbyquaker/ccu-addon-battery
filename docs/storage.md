@@ -157,7 +157,7 @@ tells neither, its mount point:
 | `userfs` (the default) | `/usr/local/addons/battery/var/battery.db` | as its snapshot (below) |
 | `usb:<label>` | `<mount>/<folder>/battery.db` on the stick whose filesystem label is `<label>`, wherever the system mounted it (`/media/usb1`…`8`); `folder` defaults to `battery`, up to four levels of letters, digits, `. _ -` | as its snapshot (below) |
 | `usb-uuid:<uuid>` | the same, on the stick without a label whose filesystem has that UUID (a FAT volume id such as `1A2B-3C4D`). A stick that gets a label later is still found by its UUID | as its snapshot (below) |
-| `usb-path:/media/usb<N>` | the same, on whatever stick is mounted at that mount point - for a system that tells neither label nor UUID (piVCCU's container has no udev, so no `/dev/disk`, and `blkid` cannot read the device there). Weaker than a name: see below | as its snapshot (below) |
+| `usb-path:/media/usb<N>` | the same, on whatever stick is mounted at that mount point - for a system that tells neither label nor UUID (a container without udev's `/dev/disk` whose `blkid` cannot read the device). Weaker than a name: see below | as its snapshot (below) |
 | `share:<name>` | refused | SQLite's locking is not reliable on NFS and SMB; the system keeps its own database off them for the same reason |
 
 The addon learns the sticks from `/proc/mounts` (a mount at `/media/usb0`…`9`; a CCU3, OpenCCU and
@@ -171,7 +171,7 @@ another stick, begins no database there and waits - the store is unavailable as 
 away - until the stick with the database is back.
 
 A stick named by its label or UUID whose label and UUID the system cannot read at the moment
-(piVCCU's container has no udev, and `blkid` there cannot read every stick, or a sleeping stick
+(a container without udev, where `blkid` cannot read every stick, or a sleeping stick
 does not answer in time) is still found: a mounted stick that tells neither label nor UUID is
 taken for the location's stick when the location's folder on it holds the addon's database -
 `battery.db` or its change log `battery.db-delta`. The journal names the mount and the reason once,
@@ -264,6 +264,22 @@ Any failure before step 5 leaves everything exactly as it was (the temporary cop
 the move through the kit's dialog (never `window.confirm`), with *Keep the old file* as a choice.
 
 ## When the location disappears
+
+**When the error says "nothing is mounted at /media/usb<N>"**: the system does not mount the stick any
+more - it was pulled, or its mount is gone. A "not present" error names what the system has mounted at
+`/media/usb<N>` instead (a stick with another label or UUID, or one whose label and UUID cannot be read), and
+the journal has it once per change. A known case is **piVCCU on a host with Debian 13 (trixie)**: piVCCU
+keeps the container's mount points (`/tmp/pivccu-media`, bound as the CCU's `/media`) and its `/var`
+(`/tmp/pivccu-var`) in the host's `/tmp`, and Debian 13 cleans `/tmp` (`systemd-tmpfiles`, entries unused for
+10 days). On the host the stick's mount point is an empty directory nobody uses, so about ten days after
+piVCCU's start it is removed, and with it the stick's mount inside the CCU. The running addon goes on through
+its open file until its next write finds the path gone (*degraded*, below); after a restart - an update - it
+finds no stick. Exclude piVCCU's directories from the cleanup on the host and restart piVCCU once:
+
+```sh
+echo 'x /tmp/pivccu-*' | sudo tee /etc/tmpfiles.d/pivccu.conf
+sudo systemctl restart pivccu
+```
 
 A stick with the database is pulled, or a user deletes the file:
 
