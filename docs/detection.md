@@ -58,7 +58,7 @@ A **trigger** opens a candidate:
 | --- | --- |
 | **A** | `BOOTED` goes from false to true |
 | **B** | the voltage exceeds the highest value of the last 30 days by the step **and** reaches the fresh level |
-| **C** | the low-battery flag goes from true to false |
+| **C** | the low-battery flag goes from true to false after it stood for an hour at least |
 | **D** | the first report after two days of silence is at the fresh level and half a step above the last one |
 | **F** | after a reading no battery gives (see below), the voltage comes back at least half a step above the last real reading before it |
 | **E** | the user (or a script) records the change: not a detection, booked as given |
@@ -105,8 +105,15 @@ first voltage reading after it:
 
 - **offered** (`pending`: the check passed) when that reading is still at the fresh level and at
   least half a step above the voltage before the trigger;
-- **discarded** otherwise, with the reason `recovered` (there was a jump) or `boot` (a `BOOTED`
-  alone). The readings of a discarded candidate are dropped from the 30-day maximum, so the
+- **offered** as well when that reading is a full step above the voltage before the trigger and
+  within two steps of the fresh level, and the cells were low before (the low-battery flag), or the
+  device restarted (`BOOTED`), or it was unreachable or silent before the trigger: some devices read
+  new cells below the table's fresh level (an HmIP-SWDM says 3.0 V right after the change and 2.8 V
+  a day later for new AAA cells, the table 2.96 V). Re-seated half-used cells fall back to their
+  level within the window, and low cells that recovered stay far below the fresh level, so neither
+  passes;
+- **discarded** otherwise, with the reason `boot` (`BOOTED` opened the candidate and no jump came)
+  or `recovered`. The readings of a discarded candidate are dropped from the 30-day maximum, so the
   recovery does not hide a real change in the following weeks.
 
 A candidate that `BOOTED` alone opened is not kept for the window when the voltage of that very
@@ -117,6 +124,12 @@ a trigger of its own), at the next tick of the detector. The fields of one repor
 order: a voltage that arrived just before its `BOOTED` is taken as the reading after the trigger
 and the one before it as the reading before. A value the addon read rather than received is never
 taken for the reading after a trigger.
+
+A low-battery flag that stood for less than an hour clears without a trigger: weak cells set it
+under the load of a transmission and clear it a minute later, and for a device without a voltage
+nothing would tell that from a change (a door contact did it twice within three days). A change
+made within the hour of the flag is recorded by hand. A flag that the reading no battery gives
+brought along does not count; the time of the cells' own flag before it does.
 
 A low-battery flag that comes back during the window discards the candidate (`low-again`). A
 device without a voltage (rule C alone) is offered when the window passed without the flag coming

@@ -39,11 +39,15 @@ type Params struct {
 	GapBefore time.Duration
 	// MaxSpan is the span of the voltage maximum rule B compares with (30 days).
 	MaxSpan time.Duration
+	// MinLow: rule C fires only when the low-battery flag was set for at least MinLow (1 h). Weak
+	// cells set the flag under the load of a transmission and clear it a minute later; that is
+	// no change.
+	MinLow time.Duration
 }
 
 // DefaultParams are the defaults named above.
 func DefaultParams() Params {
-	return Params{Window: 24 * time.Hour, Debounce: 24 * time.Hour, Expire: 7 * 24 * time.Hour, Silence: 48 * time.Hour, GapBefore: time.Hour, MaxSpan: 30 * 24 * time.Hour}
+	return Params{Window: 24 * time.Hour, Debounce: 24 * time.Hour, Expire: 7 * 24 * time.Hour, Silence: 48 * time.Hour, GapBefore: time.Hour, MaxSpan: 30 * 24 * time.Hour, MinLow: time.Hour}
 }
 
 func (p Params) withDefaults() Params {
@@ -68,6 +72,9 @@ func (p Params) withDefaults() Params {
 	}
 	if p.MaxSpan <= 0 {
 		p.MaxSpan = d.MaxSpan
+	}
+	if p.MinLow <= 0 {
+		p.MinLow = d.MinLow
 	}
 	return p
 }
@@ -148,7 +155,8 @@ type Detector struct {
 	lastVLive    bool // lastV was reported, not read (Obs.Seed)
 	lowBat       *bool
 	lowBatPrev   *bool // the flag before its last change, and when it changed (a dip takes it back)
-	lowBatTS     int64
+	lowBatTS     int64 // since when the flag stands
+	lowPrevTS    int64 // since when the flag before it stood
 	booted       *bool
 	unreach      *bool
 	unreachSince int64
@@ -248,7 +256,8 @@ func (d *Detector) Observe(o Obs) []Result {
 				trig = append(trig, "F")
 			}
 		}
-		if o.LowBat != nil && !*o.LowBat && d.lowBat != nil && *d.lowBat {
+		if o.LowBat != nil && !*o.LowBat && d.lowBat != nil && *d.lowBat && o.TS-d.lowBatTS >= d.P.MinLow.Milliseconds() {
+			// a flag that stood for less than MinLow is a flap of weak cells under load
 			trig = append(trig, "C")
 		}
 	}
@@ -271,7 +280,7 @@ func (d *Detector) Observe(o Obs) []Result {
 		d.dipAt = o.TS
 		if d.lowBatTS > 0 && o.TS >= d.lowBatTS && o.TS-d.lowBatTS <= burstSpan && d.lowBat != nil && *d.lowBat {
 			// the flag came with the dip, just before it: it is the dip's, not the cells'
-			d.lowBat = copyB(d.lowBatPrev)
+			d.lowBat, d.lowBatTS = copyB(d.lowBatPrev), d.lowPrevTS
 		}
 	}
 	if o.Voltage != nil && !noBat {
@@ -291,7 +300,7 @@ func (d *Detector) Observe(o Obs) []Result {
 		// looks at the flag of the cells before it
 		b := *o.LowBat
 		if d.lowBat == nil || *d.lowBat != b {
-			d.lowBatPrev, d.lowBatTS = copyB(d.lowBat), o.TS
+			d.lowBatPrev, d.lowPrevTS, d.lowBatTS = copyB(d.lowBat), d.lowBatTS, o.TS
 		}
 		d.lowBat = &b
 	}
@@ -438,9 +447,18 @@ func (d *Detector) decide(ts int64, v *float64, reason string) Result {
 		// HB-Sec-RHS-3 says 2.8-2.9 V for a new CR2477, the table 2.95 V)
 		held = true
 	}
+	if !held && ev.VoltageBefore != nil && vv >= *ev.VoltageBefore+d.L.Step-eps && vv >= d.L.Fresh-2*d.L.Step-eps &&
+		(lowBefore || ev.Booted || ev.UnreachGapS > 0 || ev.SilenceS > 0) {
+		// the cells were low, or the device was off or away, and a window later the voltage still
+		// holds a full step above the one before and comes within two steps of the fresh level:
+		// new cells the device reads below the table's fresh level (an HmIP-SWDM says 2.8 V for
+		// new AAA cells a day after the change, the table 2.96 V). The same cells re-seated fall
+		// back to their level within the window; a recovery of low cells stays far below fresh.
+		held = true
+	}
 	if !held {
 		ev.Reason = "recovered"
-		if !has(ev.Triggers, "B") && !has(ev.Triggers, "D") && !has(ev.Triggers, "F") {
+		if has(ev.Triggers, "A") && !has(ev.Triggers, "B") && !has(ev.Triggers, "D") && !has(ev.Triggers, "F") {
 			ev.Reason = "boot"
 		}
 		// the readings of the recovery were no level of the cells: out of the maximum rule B

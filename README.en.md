@@ -274,13 +274,17 @@ A device restart (`BOOTED`), a voltage jump to the fresh level, the low-battery 
 a voltage that comes back above the one before after a value no battery gives makes a
 *candidate*. Re-seating the same half-used cells looks the same for a while - their voltage
 recovers once the load is off - so a candidate is checked for a day: when the voltage still holds
-the fresh level then, the detection is confirmed; otherwise it is logged as a boot. A restart after
+the fresh level then, the detection is confirmed, and so it is when, after a low-battery flag, a
+restart or a time without a connection, it holds a full step above the old one and close to the
+fresh level (some devices read new cells a little below it); otherwise it is logged as a boot. A restart after
 which the voltage is no higher than before - a firmware update, a reset - is logged as a boot at
 once. The candidate
 is in the **inbox** already while it is being checked, marked "still being checked until …".
 Nothing is booked on its own: you confirm a detection, reject it, or say it was another day - right
 away or after the check. Your answer stands; the check no longer changes it. Devices that report only
-a low-battery flag are detected when the flag clears; for those, and for any other device,
+a low-battery flag are detected when the flag clears after it stood for an hour at least - weak
+cells report low while they transmit and take it back a minute later, which is no change; for
+those, and for any other device,
 *Changed…* records a change by hand. [docs/detection.md](docs/detection.md) has the rules.
 
 ## The batteries and what they cost

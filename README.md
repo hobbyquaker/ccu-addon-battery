@@ -295,13 +295,17 @@ der Batterie-leer-Meldung oder eine Spannung, die nach einem Wert ohne Batterie 
 zurückkommt, ergibt einen *Kandidaten*. Dieselben halb verbrauchten Zellen neu
 einzusetzen sieht eine Weile genauso aus – ihre Spannung erholt sich, sobald die Last weg ist –,
 deshalb wird ein Kandidat einen Tag lang geprüft: hält die Spannung dann noch das Frischniveau, ist
-die Erkennung bestätigt, sonst wird sie als Neustart protokolliert. Ein Neustart, nach dem die
+die Erkennung bestätigt, ebenso, wenn sie nach einer Batterie-leer-Meldung, einem Neustart oder
+einer Zeit ohne Verbindung eine volle Stufe über der alten und nahe am Frischniveau liegt (manche
+Geräte lesen neue Zellen etwas darunter); sonst wird sie als Neustart protokolliert. Ein Neustart, nach dem die
 Spannung nicht höher ist als vorher – ein Firmware-Update, ein Reset –, wird sofort als Neustart
 protokolliert. Im **Eingang** steht der
 Kandidat schon während der Prüfung, markiert mit „wird noch geprüft bis …“. Nichts wird von allein
 gebucht: Sie bestätigen eine Erkennung, verwerfen sie oder sagen, dass es ein anderer Tag war –
 gleich oder nach der Prüfung. Ihre Antwort gilt; die Prüfung ändert sie nicht mehr. Geräte, die nur
-eine Batterie-leer-Meldung liefern, werden erkannt, wenn die Meldung erlischt; für diese und jedes
+eine Batterie-leer-Meldung liefern, werden erkannt, wenn die Meldung erlischt, nachdem sie
+mindestens eine Stunde stand – schwache Zellen melden *Batterie leer* beim Senden und nehmen es
+eine Minute später zurück, das ist kein Wechsel; für diese und jedes
 andere Gerät bucht *Gewechselt …* einen Wechsel von Hand. [docs/detection.md](docs/detection.md)
 beschreibt die Regeln.
 
