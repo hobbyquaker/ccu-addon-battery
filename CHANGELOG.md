@@ -1,5 +1,19 @@
 # Changelog
 
+## [1.7.11] - 2026-12-24
+
+- **New batteries that a device reads below the fresh level are detected.** A change was confirmed only when the
+  voltage a day later still held the battery table's fresh level. Some devices read new cells a little below it - an
+  HmIP-SWDM 2.8 V for new AAA cells (table: 2.96 V), an HmIP-SWDO 1.3 V for a new AAA cell (1.48 V) - and their
+  changes were logged as a restart. A detection is now confirmed as well when, after a low-battery flag, a restart or
+  a time without a connection, the voltage a day later is a full step above the old one and close to the fresh level.
+  Re-seating the same half-used cells is still no change: their voltage falls back within the day. (reported by
+  hobbyquaker)
+- **A low-battery flag that clears a minute later is no change.** Weak cells report *low* while a device transmits
+  and take it back a minute later. On a device that reports nothing but the flag (a BidCos door contact, for one),
+  every such flap was offered as a battery change. The flag's clearing counts only once it stood for an hour; a
+  change made within the hour of the flag is recorded with *Changed…*. (reported by hobbyquaker)
+
 ## [1.7.10] - 2026-12-20
 
 - **piVCCU: why the stick vanishes, and what helps.** On piVCCU the stick could be "not present" after an update
